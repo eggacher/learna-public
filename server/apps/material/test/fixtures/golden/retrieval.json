@@ -1,0 +1,377 @@
+{
+  "version": "golden-2026-11-11-v1",
+  "k": 5,
+  "cases": [
+    {
+      "q": "unit1",
+      "expect": [
+        "Unit 1"
+      ],
+      "group": "exact-unit"
+    },
+    {
+      "q": "Unit 1 的单词",
+      "expect": [
+        "Unit 1"
+      ],
+      "group": "exact-unit"
+    },
+    {
+      "q": "unit2",
+      "expect": [
+        "Unit 2"
+      ],
+      "group": "exact-unit"
+    },
+    {
+      "q": "Unit 2 的单词",
+      "expect": [
+        "Unit 2"
+      ],
+      "group": "exact-unit"
+    },
+    {
+      "q": "unit3",
+      "expect": [
+        "Unit 3"
+      ],
+      "group": "exact-unit"
+    },
+    {
+      "q": "Unit 3 的单词",
+      "expect": [
+        "Unit 3"
+      ],
+      "group": "exact-unit"
+    },
+    {
+      "q": "unit4",
+      "expect": [
+        "Unit 4"
+      ],
+      "group": "exact-unit"
+    },
+    {
+      "q": "Unit 4 的单词",
+      "expect": [
+        "Unit 4"
+      ],
+      "group": "exact-unit"
+    },
+    {
+      "q": "unit5",
+      "expect": [
+        "Unit 5"
+      ],
+      "group": "exact-unit"
+    },
+    {
+      "q": "Unit 5 的单词",
+      "expect": [
+        "Unit 5"
+      ],
+      "group": "exact-unit"
+    },
+    {
+      "q": "hello 是什么意思",
+      "expect": [
+        "Unit 1"
+      ],
+      "group": "semantic-meaning"
+    },
+    {
+      "q": "morning 怎么读",
+      "expect": [
+        "Unit 1"
+      ],
+      "group": "semantic-meaning"
+    },
+    {
+      "q": "再见用英语怎么说",
+      "expect": [
+        "Unit 1"
+      ],
+      "group": "semantic-meaning"
+    },
+    {
+      "q": "welcome 中文什么意思",
+      "expect": [
+        "Unit 1"
+      ],
+      "group": "semantic-meaning"
+    },
+    {
+      "q": "sorry 是什么意思",
+      "expect": [
+        "Unit 1"
+      ],
+      "group": "semantic-meaning"
+    },
+    {
+      "q": "爸爸的英文",
+      "expect": [
+        "Unit 2"
+      ],
+      "group": "semantic-meaning"
+    },
+    {
+      "q": "妈妈英语怎么说",
+      "expect": [
+        "Unit 2"
+      ],
+      "group": "semantic-meaning"
+    },
+    {
+      "q": "照片的英文单词",
+      "expect": [
+        "Unit 2"
+      ],
+      "group": "semantic-meaning"
+    },
+    {
+      "q": "family 什么意思",
+      "expect": [
+        "Unit 2"
+      ],
+      "group": "semantic-meaning"
+    },
+    {
+      "q": "爷爷的英文",
+      "expect": [
+        "Unit 2"
+      ],
+      "group": "semantic-meaning"
+    },
+    {
+      "q": "铅笔用英语怎么说",
+      "expect": [
+        "Unit 3"
+      ],
+      "group": "semantic-meaning"
+    },
+    {
+      "q": "橡皮的英文",
+      "expect": [
+        "Unit 3"
+      ],
+      "group": "semantic-meaning"
+    },
+    {
+      "q": "书包英语怎么说",
+      "expect": [
+        "Unit 3"
+      ],
+      "group": "semantic-meaning"
+    },
+    {
+      "q": "尺子的英文单词",
+      "expect": [
+        "Unit 3"
+      ],
+      "group": "semantic-meaning"
+    },
+    {
+      "q": "苹果的英文",
+      "expect": [
+        "Unit 4"
+      ],
+      "group": "semantic-meaning"
+    },
+    {
+      "q": "香蕉英语怎么说",
+      "expect": [
+        "Unit 4"
+      ],
+      "group": "semantic-meaning"
+    },
+    {
+      "q": "牛奶的英文",
+      "expect": [
+        "Unit 4"
+      ],
+      "group": "semantic-meaning"
+    },
+    {
+      "q": "面包的英文单词",
+      "expect": [
+        "Unit 4"
+      ],
+      "group": "semantic-meaning"
+    },
+    {
+      "q": "熊猫的英文",
+      "expect": [
+        "Unit 5"
+      ],
+      "group": "semantic-meaning"
+    },
+    {
+      "q": "大象英语怎么说",
+      "expect": [
+        "Unit 5"
+      ],
+      "group": "semantic-meaning"
+    },
+    {
+      "q": "pen 和 pencil 有什么区别",
+      "expect": [
+        "Unit 3"
+      ],
+      "group": "distractor"
+    },
+    {
+      "q": "cat 怎么拼",
+      "expect": [
+        "Unit 5"
+      ],
+      "group": "distractor"
+    },
+    {
+      "q": "dog 的意思",
+      "expect": [
+        "Unit 5"
+      ],
+      "group": "distractor"
+    },
+    {
+      "q": "bird 是什么意思",
+      "expect": [
+        "Unit 5"
+      ],
+      "group": "distractor"
+    },
+    {
+      "q": "egg 用英语怎么说",
+      "expect": [
+        "Unit 4"
+      ],
+      "group": "distractor"
+    },
+    {
+      "q": "rice 的英文",
+      "expect": [
+        "Unit 4"
+      ],
+      "group": "distractor"
+    },
+    {
+      "q": "juice 什么意思",
+      "expect": [
+        "Unit 4"
+      ],
+      "group": "distractor"
+    },
+    {
+      "q": "book 的英文单词",
+      "expect": [
+        "Unit 3"
+      ],
+      "group": "distractor"
+    },
+    {
+      "q": "desk 和 table 一样吗",
+      "expect": [
+        "Unit 3"
+      ],
+      "group": "distractor"
+    },
+    {
+      "q": "sister 是什么意思",
+      "expect": [
+        "Unit 2"
+      ],
+      "group": "distractor"
+    },
+    {
+      "q": "What's this 句型怎么用",
+      "expect": [
+        "重点句型"
+      ],
+      "group": "knowledge-point"
+    },
+    {
+      "q": "It's a 用来问答物品名称",
+      "expect": [
+        "重点句型"
+      ],
+      "group": "knowledge-point"
+    },
+    {
+      "q": "I like 句型",
+      "expect": [
+        "重点句型"
+      ],
+      "group": "knowledge-point"
+    },
+    {
+      "q": "Do you like 怎么回答",
+      "expect": [
+        "重点句型"
+      ],
+      "group": "knowledge-point"
+    },
+    {
+      "q": "表达喜好用什么句型",
+      "expect": [
+        "重点句型"
+      ],
+      "group": "knowledge-point"
+    },
+    {
+      "q": "是非问句怎么讲",
+      "expect": [
+        "重点句型"
+      ],
+      "group": "knowledge-point"
+    },
+    {
+      "q": "重点句型有哪些",
+      "expect": [
+        "重点句型"
+      ],
+      "group": "knowledge-point"
+    },
+    {
+      "q": "打招呼类单词有哪些",
+      "expect": [
+        "Unit 1"
+      ],
+      "group": "category"
+    },
+    {
+      "q": "水果类单词",
+      "expect": [
+        "Unit 4"
+      ],
+      "group": "category"
+    },
+    {
+      "q": "水果食物类单词有哪些",
+      "expect": [
+        "Unit 4"
+      ],
+      "group": "category"
+    },
+    {
+      "q": "动物类单词有哪些",
+      "expect": [
+        "Unit 5"
+      ],
+      "group": "category"
+    },
+    {
+      "q": "家庭成员单词英语",
+      "expect": [
+        "Unit 2"
+      ],
+      "group": "category"
+    },
+    {
+      "q": "文具类单词英语",
+      "expect": [
+        "Unit 3"
+      ],
+      "group": "category"
+    }
+  ]
+}

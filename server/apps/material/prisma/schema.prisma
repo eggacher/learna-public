@@ -1,0 +1,157 @@
+// 教辅资料上下文（ADR-0003）：只描述 schema "material"，与错题/批改分库分 schema。
+// 资料（录入聚合）与向量块（可重建派生数据）分开：索引失败不撤销已确认入库的资料。
+generator client {
+  provider = "prisma-client-js"
+  output   = "../src/generated/client"
+}
+
+datasource db {
+  provider = "postgresql"
+  url       = env("MATERIAL_DATABASE_URL")
+  schemas   = ["material"]
+}
+
+/// 资料：录入聚合根。QUEUED → PROCESSING → DRAFT → CONFIRMED；FAILED 任一步可落。
+model Material {
+  id           String   @id
+  childId      String
+  /// 列表标签：LLM 抽取时自动生成，确认页可改；不是检索键（拍板 2026-11-10）
+  title        String
+  subject      String   @default("UNKNOWN")
+  sourceType   String
+  status       String   @default("QUEUED")
+  /// 确认冻结时间：听写候选「最近确认优先」按它倒序；未确认（QUEUED/PROCESSING/DRAFT/FAILED）为 null
+  confirmedAt  DateTime?
+  /// 抽取/OCR/转换失败的机器可读原因（如 OCR_UNAVAILABLE），话术层负责翻译
+  failureCode  String?
+  /// 在线指标「确认页修改率」埋点：家长在确认页实际改过标题/板块名/条目类型才置位（E 步）
+  draftEdited  Boolean  @default(false)
+  /// 批量解析领取：复用 MistakeCollection 的 claim 生命周期（PROCESSING/超时重领）
+  claimedAt    DateTime?
+  claimOwner   String?
+  attemptCount Int      @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @default(now()) @updatedAt
+  files        MaterialFile[]
+  sections     MaterialSection[]
+  entries      MaterialEntry[]
+  chunks       MaterialChunk[]
+
+  @@index([childId, status, createdAt(sort: Desc)])
+  @@schema("material")
+}
+
+/// 原始文件：上传即落盘 + 落库；一个文件对应一份资料（独立解析独立确认）。
+model MaterialFile {
+  id         String   @id
+  materialId String
+  /// 存储相对路径（MATERIAL_STORAGE_DIR 下），不入库文件本体
+  storageKey String
+  fileType   String
+  /// 文件内容 sha256：同孩子重传去重依据；存量行没有哈希，不参与查重
+  fileHash   String?
+  /// 扫描件/PDF 页数，转换后回填；拍照为 null
+  pageCount  Int?
+  createdAt  DateTime @default(now())
+  material   Material @relation(fields: [materialId], references: [id], onDelete: Cascade)
+
+  @@index([materialId])
+  @@index([fileHash])
+  @@schema("material")
+}
+
+/// 板块：资料原文的结构（「Unit 1」「现在完成时」…），抽取时 LLM 识别原文标题生成。
+/// 听写精确过滤的锚（childId + section label 规范化 + kind），跨学期同名按资料确认时间倒序消歧。
+model MaterialSection {
+  id         String   @id
+  materialId String
+  label      String
+  order      Int
+  material   Material @relation(fields: [materialId], references: [id], onDelete: Cascade)
+  entries    MaterialEntry[]
+
+  @@index([materialId, order])
+  @@schema("material")
+}
+
+/// 条目：最小检索单元。kind 决定 payload 形态（contracts.MaterialEntryPayload）；
+/// DRAFT 态可改（确认页），CONFIRMED 后冻结不再更新。
+model MaterialEntry {
+  id         String   @id
+  materialId String
+  sectionId  String
+  kind       String
+  payload    Json
+  order      Int
+  material   Material        @relation(fields: [materialId], references: [id], onDelete: Cascade)
+  section    MaterialSection @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+  chunks     MaterialChunk[]
+
+  @@index([materialId, sectionId, order])
+  @@index([kind])
+  @@schema("material")
+}
+
+/// 向量块：条目内容的切块派生（词条一条/篇章按段落多条）。
+/// model+dim 是向量身份，与 mistake 同纪律：不混版本比较；失败不阻塞、可重刷。
+/// embedding 用 pgvector 的 vector 类型，Prisma 不支持读写，统一走原生 SQL。
+model MaterialChunk {
+  id         String   @id
+  entryId    String
+  materialId String
+  childId    String
+  text       String
+  embedding  Unsupported("vector")?
+  /// PENDING | READY | FAILED
+  status     String   @default("PENDING")
+  /// EMBEDDING_MODEL:EMBEDDING_DIM，判断结果是否过期
+  modelTag   String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @default(now()) @updatedAt
+  entry      MaterialEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  material   Material      @relation(fields: [materialId], references: [id], onDelete: Cascade)
+
+  @@index([entryId])
+  @@index([materialId, status])
+  @@schema("material")
+}
+
+/// 评测快照（评价体系 E 步）：离线 LLM 评审与门禁确定性脚本落这里，报表读。
+model EvalRun {
+  id               String   @id
+  /// 录入/检索/生成/在线 四层，或解惑分类评测 TUTOR_CLASSIFY（S32）
+  layer            String
+  /// 指标名 → 值（如 recall_at_5: 0.91）
+  metrics          Json
+  goldenSetVersion String?
+  createdAt        DateTime @default(now())
+
+  @@index([layer, createdAt(sort: Desc)])
+  @@schema("material")
+}
+
+/// 模型调用观测（S19 P0 逐服务迁移）：资料抽取的每次模型调用一行，只读排查用。
+model LlmCall {
+  callId           String   @id
+  createdAt        DateTime @default(now()) @db.Timestamptz
+  purpose          String
+  provider         String
+  model            String
+  status           String
+  httpStatus       Int?
+  latencyMs        Int
+  promptTokens     Int?
+  completionTokens Int?
+  errorSummary     String?
+  traceId          String?
+  messageId        String?
+  sessionId        String?
+  requestPayload   Json
+  responsePayload  Json?
+  imageRefs        Json?
+
+  @@index([createdAt])
+  @@index([traceId])
+  @@index([messageId])
+  @@schema("material")
+}

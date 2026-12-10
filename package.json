@@ -1,0 +1,30 @@
+{
+  "name": "learna",
+  "private": true,
+  "packageManager": "pnpm@9.15.9",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "setup": "pnpm install -w --filter \"@server/**\" --filter \"@learna/**\"",
+    "build": "pnpm -r --filter \"@server/**\" --filter \"@learna/**\" build",
+    "dev:infra": "docker compose up -d postgres rabbitmq",
+    "migrate": "set -a && . ./.env && set +a && pnpm --filter @server/account exec prisma migrate deploy && pnpm --filter @server/task exec prisma migrate deploy && pnpm --filter @server/grading exec prisma migrate deploy && pnpm --filter @server/mistake exec prisma migrate deploy && pnpm --filter @server/review exec prisma migrate deploy && pnpm --filter @server/insight exec prisma migrate deploy && pnpm --filter @server/tutor exec prisma migrate deploy && pnpm --filter @server/notify exec prisma migrate deploy && pnpm --filter @server/material exec prisma migrate deploy",
+    "dev": ". ./scripts/dev-env.sh && concurrently -n gateway,account,task,grading,mistake,review,insight,tutor,notify,material -c blue,green,yellow,magenta,cyan,white,gray,red,blueBright,greenBright \"pnpm --filter @server/gateway start:dev\" \"pnpm --filter @server/account start:dev\" \"pnpm --filter @server/task start:dev\" \"pnpm --filter @server/grading start:dev\" \"pnpm --filter @server/mistake start:dev\" \"pnpm --filter @server/review start:dev\" \"pnpm --filter @server/insight start:dev\" \"pnpm --filter @server/tutor start:dev\" \"pnpm --filter @server/notify start:dev\" \"pnpm --filter @server/material start:dev\"",
+    "dev:llm": "REVIEW_GENERATOR=llm REVIEW_JUDGE=llm MISTAKE_CLASSIFIER=llm TUTOR_PIPELINE=llm ASR_PROVIDER=baidu GRADING_PROVIDER=gpu pnpm dev",
+    "dev:gpu-preview": "bash scripts/dev-gpu-preview.sh",
+    "smoke": "bash scripts/gate-stack.sh 'pnpm --filter @server/smoke start'",
+    "test": "node scripts/check-prod-logging.mjs && node --test scripts/check-prod-rabbit-identity.test.mjs && pnpm --filter @server/log build && pnpm --filter @server/log test && pnpm --filter @server/metrics build && pnpm --filter @server/metrics test && pnpm --filter @server/error-tracking build && pnpm --filter @server/error-tracking test && bash scripts/gate-stack.sh 'pnpm --filter @server/account test && pnpm --filter @server/task test && pnpm --filter @server/grading test && pnpm --filter @server/mistake test && pnpm --filter @server/review test && pnpm --filter @server/insight test && pnpm --filter @server/material test && pnpm --filter @server/tutor test && pnpm --filter @server/notify test' && GATE_ERROR_TRACKING_ENABLED=1 GATE_ERROR_TRACKING_UNAVAILABLE_ACCOUNT=1 bash scripts/gate-stack.sh 'node server/libs/error-tracking/test/gate-stack.integration.mjs'",
+    "report": "pnpm --filter @learna/report dev",
+    "up": "docker compose up -d --build",
+    "down": "docker compose down -v"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.0"
+  },
+  "pnpm": {
+    "patchedDependencies": {
+      "react-native-webview@14.0.1": "patches/react-native-webview@14.0.1.patch"
+    }
+  }
+}

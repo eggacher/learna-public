@@ -1,0 +1,20 @@
+services:
+  doc-preprocess:
+    build:
+      context: .
+    restart: unless-stopped
+    ports:
+      - "${DOC_LISTEN_ADDRESS:-127.0.0.1}:${DOC_LISTEN_PORT:-31888}:8000"
+    environment:
+      DOC_SERVICE_TOKEN: ${DOC_SERVICE_TOKEN:?请设置服务凭据}
+      UVDOC_MODEL_DIR: /models/uvdoc
+      DOCRES_CHECKPOINT_PATH: /models/docres.pkl
+      DOC_ORIENTATION_MODEL_PATH: /models/doc_ori.onnx
+      DOC_DEVICE: cuda
+    volumes:
+      - "${UVDOC_WEIGHTS_DIR:?请设置 UVDoc 模型目录}:/models/uvdoc:ro"
+      - "${DOCRES_WEIGHTS_FILE:?请设置 DocRes 权重文件}:/models/docres.pkl:ro"
+      - "${ORIENTATION_MODEL_FILE:?请设置文档方向模型文件}:/models/doc_ori.onnx:ro"
+    # Docker 29 使用 CDI 注入 GPU，不需要改写宿主机 Docker 运行时配置。
+    devices:
+      - "nvidia.com/gpu=0"

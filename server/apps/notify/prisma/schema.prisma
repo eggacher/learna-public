@@ -1,0 +1,81 @@
+// 通知上下文（DDD §3 订阅副作用 / 技术决策 D3、D6、D9.3）：只描述 schema "notify"。
+// 本片只消费事件、不发布；推送是领域事件的订阅副作用，不是用例。
+generator client {
+  provider = "prisma-client-js"
+  output   = "../src/generated/client"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("NOTIFY_DATABASE_URL")
+  schemas  = ["notify"]
+}
+
+/// 设备绑定（拍板 #4、#5）：账号级、不区分家长/孩子设备，直推 RegistrationID。
+/// 解绑是软删（unboundAt 非空）——保留历史便于排查「为什么这台设备收不到」。
+model DeviceRegistration {
+  deviceId String @id
+  /// 极光 RegistrationID：全局唯一，不含个人信息，不做别名/标签
+  registrationId String @unique
+  /// 归属账号（JWT sub）；推送按账号查该账号全部未解绑设备
+  accountId      String
+  /// ANDROID | IOS
+  platform       String
+
+  /// 每次冷启动上报即刷新；90 天未见视为失效候选，清理归 cron
+  lastSeenAt DateTime  @default(now())
+  createdAt  DateTime  @default(now())
+  unboundAt  DateTime?
+
+  /// 注册幂等键（D5）：同账号同 key 视为重放，异参 409
+  requestKey String?
+
+  @@unique([accountId, requestKey])
+  @@index([accountId, unboundAt])
+  @@index([lastSeenAt])
+  @@schema("notify")
+}
+
+/// 待推送队列：事件消费时写入，到点由 cron 领取后逐设备下发。
+/// 写 outbox 与消费事件同事务、推送在事务外（D3 投递后处理纪律的镜像）。
+model NotificationOutbox {
+  outboxId String @id
+  /// 收件账号（消费时按 childId 反查归属得到）；推送按它取设备
+  accountId String
+  childId   String
+  /// REVIEW_REMINDER | WEEKLY_REPORT
+  kind      String
+  /// 极光 extras（NotifyPushExtras）：不含学习细节与情绪信息
+  payload   Json
+
+  /// 推送时刻：复习提醒 = 计划日 16:30、周报 = 周一 08:00（Asia/Shanghai，拍板 #2/#3）
+  scheduledFor DateTime
+  /// 事件里的定位日期：复习=计划日、周报=weekEnd（YYYY-MM-DD）
+  targetDate   String
+
+  /// PENDING | SENT | FAILED
+  status   String    @default("PENDING")
+  /// 已尝试次数（含首次）；3 次仍失败落 FAILED 并告警（拍板 #7）
+  attempts Int       @default(0)
+  lastError String?
+  sentAt    DateTime?
+  /// 极光回执 msg_id，排障用
+  providerMessageId String?
+
+  createdAt DateTime @default(now())
+
+  /// 幂等：同 kind+childId+日期只有一条，事件重投不重复推
+  @@unique([kind, childId, targetDate])
+  @@index([status, scheduledFor])
+  @@schema("notify")
+}
+
+/// 消费去重（D6：至少一次投递 → 按 eventId 去重）
+model ConsumedEvent {
+  eventId    String   @id
+  eventType  String
+  childId    String?
+  consumedAt DateTime @default(now())
+
+  @@schema("notify")
+}

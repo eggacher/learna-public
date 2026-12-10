@@ -1,0 +1,35 @@
+# 用户已确认以下阈值；服务器部署仍须逐项确认命令。
+groups:
+  - name: learna-service
+    rules:
+      - alert: LearnaServiceDown
+        expr: up{job="learna"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations: { summary: '服务 {{ $labels.service }} 不可抓取' }
+      - alert: LearnaHttpErrors
+        expr: |
+          (sum by (service) (increase(learna_http_requests_total{status=~"5.."}[5m]))
+          / clamp_min(sum by (service) (increase(learna_http_requests_total[5m])), 1) > 0.05)
+          and on(service) (sum by (service) (increase(learna_http_requests_total[5m])) >= 5)
+        for: 5m
+        labels: { severity: warning }
+        annotations: { summary: '服务 {{ $labels.service }} 的 5xx 比例偏高' }
+      - alert: LearnaLlmErrors
+        expr: |
+          (sum by (service) (increase(learna_llm_calls_total{status=~"ERROR|TIMEOUT"}[5m]))
+          / clamp_min(sum by (service) (increase(learna_llm_calls_total[5m])), 1) > 0.10)
+          and on(service) (sum by (service) (increase(learna_llm_calls_total[5m])) >= 5)
+        for: 5m
+        labels: { severity: warning }
+        annotations: { summary: '服务 {{ $labels.service }} 的模型调用错误率偏高' }
+      - alert: LearnaDiskLow
+        expr: node_filesystem_avail_bytes{job="node",mountpoint="/"} / node_filesystem_size_bytes{job="node",mountpoint="/"} < 0.15
+        for: 10m
+        labels: { severity: warning }
+        annotations: { summary: '服务器根分区可用空间低于 15%' }
+      - alert: LearnaMemoryLow
+        expr: node_memory_MemAvailable_bytes{job="node"} / node_memory_MemTotal_bytes{job="node"} < 0.10
+        for: 10m
+        labels: { severity: warning }
+        annotations: { summary: '服务器可用内存低于 10%' }

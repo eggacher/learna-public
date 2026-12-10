@@ -1,0 +1,162 @@
+// 任务与专注上下文（DDD §4.2 / 技术决策 D2）：只描述 schema "task"。
+generator client {
+  provider = "prisma-client-js"
+  output   = "../src/generated/client"
+}
+
+datasource db {
+  provider = "postgresql"
+  url       = env("TASK_DATABASE_URL")
+  schemas   = ["task"]
+}
+
+
+/// S2 任务；普通任务保留计划日期，长期任务由每日打卡记录表达完成状态。
+model Task {
+  id        String   @id // ULID
+  childId   String
+  title     String
+  subject   String // MATH | CHINESE | ENGLISH
+  status    String   @default("PENDING")
+  createdAt DateTime @default(now()) @map("createdAt")
+  updatedAt DateTime @default(now()) @updatedAt
+  type String @default("REGULAR")
+  /// 解惑听写只作为听写记录，不进入作业清单和作业统计；历史记录默认 false。
+  standaloneDictation Boolean @default(false)
+  /// 听写词表快照与最近一次逐词结果（S13）：仅 DICTATION 任务携带
+  payload Json?
+  estimatedMinutes Int?
+  reminderTime String?
+  planDate DateTime? @db.Date
+  completedAt DateTime? @db.Timestamptz(3)
+  checkIns DailyCheckIn[]
+  occupancy TaskOccupancy?
+  focusSessions FocusSession[]
+  timeCorrections TaskTimeCorrection[]
+
+  @@index([childId])
+  @@index([childId, status, planDate])
+  @@schema("task")
+}
+
+/// 每个长期任务每天最多一条完成记录。
+model DailyCheckIn {
+  id String @id
+  taskId String
+  childId String
+  date DateTime @db.Date
+  createdAt DateTime @default(now())
+  task Task @relation(fields: [taskId], references: [id])
+
+  @@unique([taskId, date])
+  @@schema("task")
+}
+
+/// 拍照批次去重记录，与任务在同一事务内写入。
+model PhotoBatchRequest {
+  childId String
+  requestKey String
+  requestHash String
+  taskIds String[]
+  createdAt DateTime @default(now())
+
+  @@id([childId, requestKey])
+  @@schema("task")
+}
+
+/// 任务占用由设备持有；暂停不自动释放（S2 拍板）。
+/// expiresAt 由心跳续期（30s 一次、60s 未达即过期），过期视为异常断开。
+model TaskOccupancy {
+  taskId String @id
+  deviceId String
+  leaseId String
+  acquiredAt DateTime @default(now())
+  lastHeartbeatAt DateTime?
+  expiresAt DateTime?
+  task Task @relation(fields: [taskId], references: [id])
+  @@schema("task")
+}
+
+/// 家长人工修正某天某项任务的实际起止（S33）：只改展示，不参与专注时长与达成率。
+/// 按「任务 + 上海日历日」唯一；两端都为空表示恢复自动记录，不落行。
+model TaskTimeCorrection {
+  id String @id // ULID
+  childId String
+  taskId String
+  /// 上海日历日（UTC 零点存储，与 planDate 同口径）
+  date DateTime @db.Date
+  startedAt DateTime? @db.Timestamptz(3)
+  endedAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+  task Task @relation(fields: [taskId], references: [id])
+
+  @@unique([taskId, date])
+  @@index([childId, date])
+  @@schema("task")
+}
+
+/// 一次专注会话（DDD §4.2）；一任务同时只允许一条未收口会话（部分唯一索引见迁移）。
+/// 时长在收口时按迁移日志结算写回，进行中按日志现算，不存中间态。
+model FocusSession {
+  id String @id // ULID
+  taskId String
+  childId String
+  deviceId String
+  state String @default("RUNNING")
+  startedAt DateTime
+  finishedAt DateTime?
+  plannedMinutes Int?
+  focusDurationSec Int?
+  helpDurationSec Int?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+  task Task @relation(fields: [taskId], references: [id])
+  transitions FocusSessionTransition[]
+
+  @@index([childId, startedAt])
+  @@index([taskId, state])
+  @@schema("task")
+}
+
+/// 会话迁移日志：seq 由客户端分配，支撑切后台补报后的乱序重放与幂等判定。
+model FocusSessionTransition {
+  id String @id
+  sessionId String
+  seq Int
+  action String // STARTED | PAUSED | RESUMED | FINISHED
+  reason String? // BACKGROUND | LOCK | HELP
+  occurredAt DateTime
+  receivedAt DateTime @default(now())
+  createdAt DateTime @default(now())
+  session FocusSession @relation(fields: [sessionId], references: [id])
+
+  @@unique([sessionId, seq])
+  @@schema("task")
+}
+
+/// 模型调用观测（S19 P0 逐服务迁移）：拍照识别与听写转写的每次调用一行，只读排查用。
+model LlmCall {
+  callId           String   @id
+  createdAt        DateTime @default(now()) @db.Timestamptz
+  purpose          String
+  provider         String
+  model            String
+  status           String
+  httpStatus       Int?
+  latencyMs        Int
+  promptTokens     Int?
+  completionTokens Int?
+  errorSummary     String?
+  traceId          String?
+  messageId        String?
+  sessionId        String?
+  requestPayload   Json
+  responsePayload  Json?
+  imageRefs        Json?
+
+  @@index([createdAt])
+  @@index([traceId])
+  @@index([messageId])
+  @@schema("task")
+}

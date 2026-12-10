@@ -1,0 +1,904 @@
+{
+  "description": "2026-10-31 既有双栏处理图的单次响应，移除正文、log_id 和 elem_text；只保留题号、类型及几何用于观测回归。不是正确切框标注。",
+  "width": 1083,
+  "height": 1643,
+  "response": {
+    "qus_result_num": 2,
+    "qus_result": [
+      {
+        "qus_type": "3",
+        "qus_location": {
+          "points": [
+            {
+              "x": 19,
+              "y": 69
+            },
+            {
+              "x": 1065,
+              "y": 61
+            },
+            {
+              "x": 1064,
+              "y": 400
+            },
+            {
+              "x": 24,
+              "y": 401
+            }
+          ]
+        },
+        "qus_probability": 0.5518843532,
+        "qus_element": [
+          {
+            "elem_location": {
+              "points": [
+                {
+                  "x": 55,
+                  "y": 99
+                },
+                {
+                  "x": 530,
+                  "y": 101
+                },
+                {
+                  "x": 529,
+                  "y": 221
+                },
+                {
+                  "x": 54,
+                  "y": 221
+                }
+              ]
+            },
+            "elem_probability": 0.8109213114,
+            "elem_word": [
+              {
+                "word_location": {
+                  "top": 89,
+                  "left": 74,
+                  "width": 415,
+                  "height": 30
+                },
+                "word_type": "print",
+                "word": "脱敏内容"
+              },
+              {
+                "word_location": {
+                  "top": 130,
+                  "left": 120,
+                  "width": 407,
+                  "height": 29
+                },
+                "word_type": "print",
+                "word": "脱敏内容"
+              },
+              {
+                "word_location": {
+                  "top": 170,
+                  "left": 75,
+                  "width": 253,
+                  "height": 25
+                },
+                "word_type": "print",
+                "word": "脱敏内容"
+              }
+            ],
+            "elem_type": "0"
+          },
+          {
+            "elem_location": {
+              "points": [
+                {
+                  "x": 565,
+                  "y": 77
+                },
+                {
+                  "x": 1018,
+                  "y": 69
+                },
+                {
+                  "x": 1012,
+                  "y": 212
+                },
+                {
+                  "x": 564,
+                  "y": 220
+                }
+              ]
+            },
+            "elem_probability": 0.5741627812,
+            "elem_word": [
+              {
+                "word_location": {
+                  "top": 87,
+                  "left": 571,
+                  "width": 435,
+                  "height": 58
+                },
+                "word_type": "print",
+                "word": "(5) 脱敏内容"
+              }
+            ],
+            "elem_type": "0"
+          },
+          {
+            "elem_location": {
+              "points": [
+                {
+                  "x": 588,
+                  "y": 138
+                },
+                {
+                  "x": 960,
+                  "y": 131
+                },
+                {
+                  "x": 960,
+                  "y": 250
+                },
+                {
+                  "x": 587,
+                  "y": 254
+                }
+              ]
+            },
+            "elem_probability": 0.1511846632,
+            "elem_word": [
+              {
+                "word_location": {
+                  "top": 131,
+                  "left": 576,
+                  "width": 371,
+                  "height": 60
+                },
+                "word_type": "handwriting",
+                "word": "脱敏内容"
+              },
+              {
+                "word_location": {
+                  "top": 182,
+                  "left": 587,
+                  "width": 263,
+                  "height": 57
+                },
+                "word_type": "handwriting",
+                "word": "脱敏内容"
+              }
+            ],
+            "elem_type": "2"
+          },
+          {
+            "elem_location": {
+              "points": [
+                {
+                  "x": 35,
+                  "y": 196
+                },
+                {
+                  "x": 350,
+                  "y": 195
+                },
+                {
+                  "x": 345,
+                  "y": 360
+                },
+                {
+                  "x": 35,
+                  "y": 361
+                }
+              ]
+            },
+            "elem_probability": 0.2707821727,
+            "elem_word": [
+              {
+                "word_location": {
+                  "top": 197,
+                  "left": 43,
+                  "width": 64,
+                  "height": 47
+                },
+                "word_type": "handwriting",
+                "word": "脱敏内容"
+              }
+            ],
+            "elem_type": "2"
+          }
+        ]
+      },
+      {
+        "qus_type": "3",
+        "qus_location": {
+          "points": [
+            {
+              "x": 5,
+              "y": 396
+            },
+            {
+              "x": 1082,
+              "y": 405
+            },
+            {
+              "x": 1082,
+              "y": 1632
+            },
+            {
+              "x": 1,
+              "y": 1632
+            }
+          ]
+        },
+        "qus_probability": 0.3790706992,
+        "qus_element": [
+          {
+            "elem_location": {
+              "points": [
+                {
+                  "x": 71,
+                  "y": 432
+                },
+                {
+                  "x": 372,
+                  "y": 432
+                },
+                {
+                  "x": 371,
+                  "y": 476
+                },
+                {
+                  "x": 71,
+                  "y": 476
+                }
+              ]
+            },
+            "elem_probability": 0.5820205808,
+            "elem_word": [
+              {
+                "word_location": {
+                  "top": 434,
+                  "left": 79,
+                  "width": 283,
+                  "height": 29
+                },
+                "word_type": "print",
+                "word": "(1) 脱敏内容"
+              }
+            ],
+            "elem_type": "0"
+          },
+          {
+            "elem_location": {
+              "points": [
+                {
+                  "x": 568,
+                  "y": 436
+                },
+                {
+                  "x": 1034,
+                  "y": 431
+                },
+                {
+                  "x": 1032,
+                  "y": 484
+                },
+                {
+                  "x": 567,
+                  "y": 486
+                }
+              ]
+            },
+            "elem_probability": 0.2840209007,
+            "elem_word": [
+              {
+                "word_location": {
+                  "top": 437,
+                  "left": 576,
+                  "width": 446,
+                  "height": 27
+                },
+                "word_type": "print",
+                "word": "(6) 脱敏内容"
+              }
+            ],
+            "elem_type": "0"
+          },
+          {
+            "elem_location": {
+              "points": [
+                {
+                  "x": 53,
+                  "y": 467
+                },
+                {
+                  "x": 333,
+                  "y": 467
+                },
+                {
+                  "x": 327,
+                  "y": 697
+                },
+                {
+                  "x": 48,
+                  "y": 699
+                }
+              ]
+            },
+            "elem_probability": 0.8562194705,
+            "elem_word": [
+              {
+                "word_location": {
+                  "top": 466,
+                  "left": 94,
+                  "width": 223,
+                  "height": 53
+                },
+                "word_type": "handwriting",
+                "word": "脱敏内容"
+              },
+              {
+                "word_location": {
+                  "top": 512,
+                  "left": 50,
+                  "width": 255,
+                  "height": 51
+                },
+                "word_type": "handwriting",
+                "word": "脱敏内容"
+              },
+              {
+                "word_location": {
+                  "top": 558,
+                  "left": 89,
+                  "width": 142,
+                  "height": 51
+                },
+                "word_type": "handwriting",
+                "word": "脱敏内容"
+              },
+              {
+                "word_location": {
+                  "top": 603,
+                  "left": 94,
+                  "width": 133,
+                  "height": 47
+                },
+                "word_type": "handwriting",
+                "word": "脱敏内容"
+              },
+              {
+                "word_location": {
+                  "top": 668,
+                  "left": 94,
+                  "width": 36,
+                  "height": 32
+                },
+                "word_type": "handwriting",
+                "word": "脱敏内容"
+              }
+            ],
+            "elem_type": "2"
+          },
+          {
+            "elem_location": {
+              "points": [
+                {
+                  "x": 516,
+                  "y": 461
+                },
+                {
+                  "x": 1074,
+                  "y": 460
+                },
+                {
+                  "x": 1067,
+                  "y": 712
+                },
+                {
+                  "x": 515,
+                  "y": 720
+                }
+              ]
+            },
+            "elem_probability": 0.6534970403,
+            "elem_word": [
+              {
+                "word_location": {
+                  "top": 467,
+                  "left": 609,
+                  "width": 221,
+                  "height": 27
+                },
+                "word_type": "print",
+                "word": "脱敏内容"
+              },
+              {
+                "word_location": {
+                  "top": 580,
+                  "left": 563,
+                  "width": 452,
+                  "height": 38
+                },
+                "word_type": "handwriting",
+                "word": "脱敏内容"
+              }
+            ],
+            "elem_type": "0"
+          },
+          {
+            "elem_location": {
+              "points": [
+                {
+                  "x": 44,
+                  "y": 700
+                },
+                {
+                  "x": 466,
+                  "y": 695
+                },
+                {
+                  "x": 461,
+                  "y": 840
+                },
+                {
+                  "x": 41,
+                  "y": 848
+                }
+              ]
+            },
+            "elem_probability": 0.844516933,
+            "elem_word": [
+              {
+                "word_location": {
+                  "top": 692,
+                  "left": 83,
+                  "width": 374,
+                  "height": 55
+                },
+                "word_type": "print",
+                "word": "(2) 脱敏内容"
+              }
+            ],
+            "elem_type": "0"
+          },
+          {
+            "elem_location": {
+              "points": [
+                {
+                  "x": 561,
+                  "y": 752
+                },
+                {
+                  "x": 1036,
+                  "y": 739
+                },
+                {
+                  "x": 1033,
+                  "y": 866
+                },
+                {
+                  "x": 560,
+                  "y": 875
+                }
+              ]
+            },
+            "elem_probability": 0.6665167212,
+            "elem_word": [
+              {
+                "word_location": {
+                  "top": 745,
+                  "left": 574,
+                  "width": 456,
+                  "height": 62
+                },
+                "word_type": "handwriting",
+                "word": "(7) 脱敏内容"
+              },
+              {
+                "word_location": {
+                  "top": 811,
+                  "left": 606,
+                  "width": 71,
+                  "height": 46
+                },
+                "word_type": "print",
+                "word": "脱敏内容"
+              }
+            ],
+            "elem_type": "0"
+          },
+          {
+            "elem_location": {
+              "points": [
+                {
+                  "x": 505,
+                  "y": 855
+                },
+                {
+                  "x": 1026,
+                  "y": 851
+                },
+                {
+                  "x": 1020,
+                  "y": 1109
+                },
+                {
+                  "x": 512,
+                  "y": 1114
+                }
+              ]
+            },
+            "elem_probability": 0.627027452,
+            "elem_word": [
+              {
+                "word_location": {
+                  "top": 846,
+                  "left": 502,
+                  "width": 387,
+                  "height": 77
+                },
+                "word_type": "handwriting",
+                "word": "脱敏内容"
+              },
+              {
+                "word_location": {
+                  "top": 996,
+                  "left": 571,
+                  "width": 296,
+                  "height": 50
+                },
+                "word_type": "handwriting",
+                "word": "脱敏内容"
+              },
+              {
+                "word_location": {
+                  "top": 1036,
+                  "left": 574,
+                  "width": 117,
+                  "height": 48
+                },
+                "word_type": "handwriting",
+                "word": "脱敏内容"
+              }
+            ],
+            "elem_type": "2"
+          },
+          {
+            "elem_location": {
+              "points": [
+                {
+                  "x": 505,
+                  "y": 855
+                },
+                {
+                  "x": 1026,
+                  "y": 851
+                },
+                {
+                  "x": 1020,
+                  "y": 1109
+                },
+                {
+                  "x": 512,
+                  "y": 1114
+                }
+              ]
+            },
+            "elem_probability": 0.1074490696,
+            "elem_word": [],
+            "elem_type": "4"
+          },
+          {
+            "elem_location": {
+              "points": [
+                {
+                  "x": 23,
+                  "y": 1068
+                },
+                {
+                  "x": 393,
+                  "y": 1065
+                },
+                {
+                  "x": 390,
+                  "y": 1248
+                },
+                {
+                  "x": 24,
+                  "y": 1252
+                }
+              ]
+            },
+            "elem_probability": 0.4179668427,
+            "elem_word": [
+              {
+                "word_location": {
+                  "top": 1060,
+                  "left": 23,
+                  "width": 394,
+                  "height": 56
+                },
+                "word_type": "handwriting",
+                "word": "脱敏内容"
+              },
+              {
+                "word_location": {
+                  "top": 1113,
+                  "left": 79,
+                  "width": 185,
+                  "height": 52
+                },
+                "word_type": "handwriting",
+                "word": "脱敏内容"
+              },
+              {
+                "word_location": {
+                  "top": 1167,
+                  "left": 80,
+                  "width": 69,
+                  "height": 43
+                },
+                "word_type": "handwriting",
+                "word": "脱敏内容"
+              }
+            ],
+            "elem_type": "2"
+          },
+          {
+            "elem_location": {
+              "points": [
+                {
+                  "x": 29,
+                  "y": 1020
+                },
+                {
+                  "x": 443,
+                  "y": 1017
+                },
+                {
+                  "x": 439,
+                  "y": 1208
+                },
+                {
+                  "x": 29,
+                  "y": 1211
+                }
+              ]
+            },
+            "elem_probability": 0.2269294113,
+            "elem_word": [
+              {
+                "word_location": {
+                  "top": 1009,
+                  "left": 79,
+                  "width": 358,
+                  "height": 54
+                },
+                "word_type": "print",
+                "word": "(3 脱敏内容"
+              }
+            ],
+            "elem_type": "0"
+          },
+          {
+            "elem_location": {
+              "points": [
+                {
+                  "x": 557,
+                  "y": 1116
+                },
+                {
+                  "x": 972,
+                  "y": 1110
+                },
+                {
+                  "x": 968,
+                  "y": 1230
+                },
+                {
+                  "x": 556,
+                  "y": 1231
+                }
+              ]
+            },
+            "elem_probability": 0.1948806196,
+            "elem_word": [
+              {
+                "word_location": {
+                  "top": 1119,
+                  "left": 581,
+                  "width": 380,
+                  "height": 58
+                },
+                "word_type": "print",
+                "word": "(8) 脱敏内容"
+              }
+            ],
+            "elem_type": "0"
+          },
+          {
+            "elem_location": {
+              "points": [
+                {
+                  "x": 68,
+                  "y": 1285
+                },
+                {
+                  "x": 466,
+                  "y": 1286
+                },
+                {
+                  "x": 464,
+                  "y": 1330
+                },
+                {
+                  "x": 68,
+                  "y": 1328
+                }
+              ]
+            },
+            "elem_probability": 0.7704386115,
+            "elem_word": [
+              {
+                "word_location": {
+                  "top": 1292,
+                  "left": 76,
+                  "width": 385,
+                  "height": 28
+                },
+                "word_type": "print",
+                "word": "(4) 脱敏内容"
+              }
+            ],
+            "elem_type": "0"
+          },
+          {
+            "elem_location": {
+              "points": [
+                {
+                  "x": 20,
+                  "y": 1324
+                },
+                {
+                  "x": 393,
+                  "y": 1325
+                },
+                {
+                  "x": 385,
+                  "y": 1602
+                },
+                {
+                  "x": 18,
+                  "y": 1605
+                }
+              ]
+            },
+            "elem_probability": 0.8605769277,
+            "elem_word": [
+              {
+                "word_location": {
+                  "top": 1410,
+                  "left": 33,
+                  "width": 284,
+                  "height": 49
+                },
+                "word_type": "handwriting",
+                "word": "脱敏内容"
+              },
+              {
+                "word_location": {
+                  "top": 1454,
+                  "left": 84,
+                  "width": 174,
+                  "height": 41
+                },
+                "word_type": "handwriting",
+                "word": "脱敏内容"
+              },
+              {
+                "word_location": {
+                  "top": 1494,
+                  "left": 84,
+                  "width": 159,
+                  "height": 43
+                },
+                "word_type": "handwriting",
+                "word": "脱敏内容"
+              },
+              {
+                "word_location": {
+                  "top": 1539,
+                  "left": 87,
+                  "width": 84,
+                  "height": 30
+                },
+                "word_type": "handwriting",
+                "word": "脱敏内容"
+              },
+              {
+                "word_location": {
+                  "top": 1576,
+                  "left": 94,
+                  "width": 39,
+                  "height": 25
+                },
+                "word_type": "handwriting",
+                "word": "脱敏内容"
+              }
+            ],
+            "elem_type": "2"
+          },
+          {
+            "elem_location": {
+              "points": [
+                {
+                  "x": 812,
+                  "y": 1484
+                },
+                {
+                  "x": 937,
+                  "y": 1478
+                },
+                {
+                  "x": 937,
+                  "y": 1601
+                },
+                {
+                  "x": 814,
+                  "y": 1603
+                }
+              ]
+            },
+            "elem_probability": 0.2799660265,
+            "elem_word": [],
+            "elem_type": "2"
+          }
+        ]
+      }
+    ],
+    "qus_figure": [
+      {
+        "fig_location": {
+          "points": [
+            {
+              "x": 19,
+              "y": 69
+            },
+            {
+              "x": 1065,
+              "y": 61
+            },
+            {
+              "x": 1064,
+              "y": 400
+            },
+            {
+              "x": 24,
+              "y": 401
+            }
+          ]
+        }
+      },
+      {
+        "fig_location": {
+          "points": [
+            {
+              "x": 5,
+              "y": 396
+            },
+            {
+              "x": 1082,
+              "y": 405
+            },
+            {
+              "x": 1082,
+              "y": 1632
+            },
+            {
+              "x": 1,
+              "y": 1632
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

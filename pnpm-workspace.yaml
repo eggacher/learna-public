@@ -1,0 +1,6 @@
+packages:
+  - "apps/*"
+  - "server/apps/*"
+  - "server/libs/*"
+  - "server/smoke"
+  - "packages/*"

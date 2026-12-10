@@ -1,0 +1,387 @@
+// 错题本上下文（DDD §4.4 / 技术决策 D2）：只描述 schema "mistake"。
+// 业务记录（错题、来源、知识点）与检索派生数据（语义块、向量）分开存：
+// 向量是可重建的派生数据，索引失败不撤销已完成的正式收录。
+generator client {
+  provider = "prisma-client-js"
+  output   = "../src/generated/client"
+}
+
+datasource db {
+  provider = "postgresql"
+  url       = env("MISTAKE_DATABASE_URL")
+  schemas   = ["mistake"]
+}
+
+/// 收录操作：与正式错题分开。分类未完成时只是持久化操作，不算已入库、不触发复习（拍板 3）。
+model MistakeCollection {
+  id          String   @id
+  childId     String
+  /// 幂等键 + 请求摘要：同 key 同参返回原操作，同 key 异参 409（D5）
+  requestKey  String
+  requestHash String
+  status      String   @default("PROCESSING") // PROCESSING | COMPLETED | FAILED
+  /// 后台处理领取：进程重启后按 claimedAt 超时重新领取，避免操作永远卡在处理中
+  claimedAt   DateTime?
+  claimOwner  String?
+  attemptCount Int     @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+  items       MistakeCollectionItem[]
+
+  @@unique([childId, requestKey])
+  @@index([childId, createdAt])
+  @@index([status])
+  @@schema("mistake")
+}
+
+/// 逐题处理结果：成功项保留、失败项可单独重试（拍板 3）。
+model MistakeCollectionItem {
+  id          String   @id
+  collectionId String
+  childId     String
+  /// 客户端生成的项标识，仅本次请求内唯一，用于响应回对
+  collectionReason String @default("WRONG")
+  clientItemId String
+  /// 重试上次失败项时带上原 itemId，仅用于串联历史，不改变去重结果
+  retryOfItemId String?
+  /// GRADING_REPORT | DIRECT_PHOTO
+  sourceType  String
+  /// 报告来源与拍题来源各自的定位键；二者互斥
+  reportId    String?
+  frameId     String?
+  photoId     String?
+  /// 客户端看到的题框版本，用于识别过期收录
+  expectedRevision Int?
+  /// 拍题来源由孩子确认后的内容快照；报告来源为 null（服务端回查批改快照）
+  confirmedQuestion String?
+  confirmedStudentAnswer String?
+  confirmedSubject String?
+  /// null 表示旧请求未提供，不能等同于确认无图。
+  confirmedHasDiagram Boolean?
+  status      String   @default("PROCESSING") // PROCESSING | COLLECTED | DUPLICATE | REJECTED | FAILED
+  errorCode   String?
+  mistakeId   String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+  collection  MistakeCollection @relation(fields: [collectionId], references: [id])
+
+  @@index([collectionId])
+  @@index([childId, status])
+  @@schema("mistake")
+}
+
+/// 知识点节点：学科 → 大类 → 主题 → 知识点（拍板 2）。
+/// 一份树 + 节点标适用年级段（D3），不为每个年级建独立树。
+model KnowledgePoint {
+  id        String   @id
+  subject   String // MATH | ENGLISH
+  category  String
+  topic     String
+  label     String
+  /// 规范化后的 subject/category/topic/label，唯一索引；供「优先复用已有节点」精确匹配
+  path      String   @unique
+  /// 适用年级段：PRIMARY_3_6 | JUNIOR_7_9（逗号分隔存储，读时拆分）
+  gradeBands String
+  /// 节点内容版本：改名或挪动层级时递增
+  version   Int      @default(1)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+  entries   MistakeEntry[]
+
+  @@index([subject, label])
+  @@schema("mistake")
+}
+
+/// 分类纠正与事件投递记录；原分类与原因可审计，发布失败可重试。
+model ClassificationCorrection {
+  id String @id
+  childId String
+  mistakeId String
+  previousKnowledgePointId String
+  reason String
+  version Int
+  createdAt DateTime @default(now())
+  publishedAt DateTime?
+
+  @@index([childId, mistakeId, createdAt])
+  @@index([publishedAt, createdAt])
+  @@schema("mistake")
+}
+
+/// 分类完成事件与分类结果同事务持久化；投递成功后才标记完成。
+model ClassificationDelivery {
+  id String @id
+  childId String
+  mistakeId String
+  subject String
+  knowledgePointId String
+  sourceType String
+  reportId String?
+  frameId String?
+  photoId String?
+  revision Int
+  version Int
+  collectedAt DateTime
+  createdAt DateTime @default(now())
+  publishedAt DateTime?
+
+  @@index([publishedAt, createdAt])
+  @@schema("mistake")
+}
+
+/// 批改题图留存任务；收录和图片复制分离，临时失败不丢错题。
+model MistakeImageCopyJob {
+  mistakeId String @id
+  childId String
+  reportId String
+  frameId String
+  status String @default("PENDING")
+  attempts Int @default(0)
+  nextAt DateTime?
+  claimedAt DateTime?
+  claimOwner String?
+  errorCode String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  @@index([status, nextAt])
+  @@schema("mistake")
+}
+
+/// AI 推断错因任务：拍题来源没有批改证据，由模型看原图推断「错在哪一步」。
+/// 按题一行，与错题同事务登记；推断失败不影响收录，按退避重试。
+model MistakeInferenceJob {
+  mistakeId  String   @id
+  childId    String
+  /// PENDING | PROCESSING | READY | CLEARED | SKIPPED | FAILED
+  status     String   @default("PENDING")
+  attempts   Int      @default(0)
+  /// 下一次可领取时间：失败按指数退避，避免供应商故障时反复烧钱
+  nextAt     DateTime?
+  claimedAt  DateTime?
+  claimOwner String?
+  errorCode  String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @default(now()) @updatedAt
+
+  @@index([status, nextAt])
+  @@index([childId, status])
+  @@schema("mistake")
+}
+
+/// 正式错题（DDD §4.4 聚合根）。状态只含 ACTIVE / REMOVED_BY_OVERTURNING；
+/// 申诉中/待确认表示在来源资格上，不扩张正式错题状态。
+model MistakeEntry {
+  id            String   @id
+  childId       String
+  subject       String
+  question      String
+  studentAnswer String   @default("")
+  explanation   String   @default("")
+  /// 错因：收录时批改侧判定的「这次作答错在哪一步」；拍题/老数据没有则为 null，不臆造
+  errorReason   String?
+  /// AI 推断的错因：只有拍题来源（无批改证据）才有，看原图与作答推断，与 errorReason 分栏不混
+  inferredErrorReason String?
+  /// AI 推断的错因类型：固定大类，供学情汇总；清单外不写入，判断不出为 null
+  inferredErrorType String?
+  /// 推断状态：NONE 未安排 | PENDING 待推断 | PROCESSING 推断中 | READY 已出结果（含明确判不出）
+  /// | CLEARED 人工清除（不再重跑） | SKIPPED 不适用（批改错因已存在、题已移出等） | FAILED 重试耗尽
+  inferredErrorStatus String @default("NONE")
+  hasDiagram    Boolean  @default(false)
+  /// UNKNOWN 表示尚未判图；不能将 hasDiagram 的默认 false 视为已确认无图。
+  diagramAssessmentStatus String @default("UNKNOWN")
+  diagramAttempts Int @default(0)
+  diagramNextAt DateTime?
+  diagramClaimedAt DateTime?
+  diagramClaimOwner String?
+  /// 原题图片的受控存储键；不把过期签名地址当长期存储键
+  imageStorageKey String?
+  knowledgePointId String?
+  /// PENDING 排队待分类 | CLASSIFIED 已归类 | UNCLASSIFIED 模型明确认不出（等骨架扩充后重分类）
+  classificationStatus String @default("PENDING")
+  classificationAttempts Int @default(0)
+  classificationNextAt DateTime?
+  classificationClaimedAt DateTime?
+  classificationClaimOwner String?
+  classificationReason String?
+  classificationRaw String?
+  classificationModel String?
+  status        String   @default("ACTIVE") // ACTIVE | REMOVED_BY_OVERTURNING
+  /// 去重指纹：保留数字、单位、否定词、选项与图表标记（拍板 1）
+  fingerprint   String
+  collectedAt   DateTime @default(now())
+  /// 记录版本：来源增删、恢复都会递增，供下游防乱序
+  version       Int      @default(1)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @default(now()) @updatedAt
+  knowledgePoint KnowledgePoint? @relation(fields: [knowledgePointId], references: [id])
+  sources       MistakeSource[]
+
+  @@index([childId, collectedAt])
+  @@index([childId, subject, status])
+  @@index([childId, fingerprint])
+  @@schema("mistake")
+}
+
+/// 来源：同题可保留多次拍摄来源（拍板 1/5）。
+/// (childId, sourceType, reportId, frameId) 与 (childId, sourceType, photoId) 各自唯一，
+/// 因为 S4 的三个事件 payload 都不含 mistakeId，只能靠来源键反查（P 核对发现 5）。
+model MistakeSource {
+  collectionReason String @default("WRONG")
+  currentResult String?
+  id           String   @id
+  childId      String
+  mistakeId    String
+  sourceType   String // GRADING_REPORT | DIRECT_PHOTO | TUTOR_SESSION
+  reportId     String?
+  frameId      String?
+  /// 同一题框拆收的第几个小题；整框收录为空串（INDEPENDENT 拆收用）
+  frameItemLabel String @default("")
+  photoId      String?
+  /// 该来源在 S4 侧的最新题框版本；事件乱序比较的唯一依据
+  revision     Int      @default(1)
+  /// 批改侧给的候选知识点名（仅供分类器参考，不作准）
+  knowledgePointHint String?
+  /// ACTIVE | SUSPENDED | REVOKED：暂停/撤销只作用于来源，不误删其他有效来源
+  eligibility  String   @default("ACTIVE")
+  /// 来源资格版本：每次资格变更递增，用于丢弃迟到事件
+  eligibilityVersion Int @default(1)
+  collectedAt  DateTime @default(now())
+  updatedAt    DateTime @default(now()) @updatedAt
+  mistake      MistakeEntry @relation(fields: [mistakeId], references: [id])
+
+  @@unique([childId, sourceType, reportId, frameId, frameItemLabel])
+  @@index([mistakeId])
+  @@index([childId, reportId, frameId])
+  @@schema("mistake")
+}
+
+/// 独立拍题上传的原始照片（DIRECT_PHOTO 来源），与批改图片分开命名空间。
+model MistakePhoto {
+  id          String   @id
+  childId     String
+  storageKey  String
+  contentType String
+  byteSize    Int
+  width       Int?
+  height      Int?
+  createdAt   DateTime @default(now())
+
+  @@index([childId, createdAt])
+  @@schema("mistake")
+}
+
+/// 已消费事件去重（D6：至少一次投递 → 按 eventId 去重，保留 30 天）
+model ConsumedEvent {
+  eventId     String   @id
+  eventType   String
+  childId     String?
+  consumedAt  DateTime @default(now())
+
+  @@index([consumedAt])
+  @@schema("mistake")
+}
+
+/// 语义切片（派生数据，可重建）。切片失败或重建期间不影响正式收录：
+/// 业务依据始终是 MistakeEntry / MistakeSource。
+model MistakeChunk {
+  id            String   @id
+  mistakeId     String
+  childId       String
+  /// 同一题内的顺序，回取父题时按它拼回原文顺序
+  chunkIndex    Int
+  /// STEM | SUB_QUESTION | CONDITION | STEP | ANSWER | EXPLANATION | ERROR_CAUSE（批改侧判出的错因）
+  chunkType     String
+  /// 父块：子问块指回题干块，检索命中子问时能带回共用条件
+  parentChunkId String?
+  text          String
+  /// 正文 hash：内容没变就不必重新向量化
+  textHash      String
+  subject       String
+  knowledgePointPath String
+  /// 切片策略版本：策略变就换版本，新旧不混查（卡片要求）
+  strategyVersion String
+  /// 索引代次：同一题同一策略/模型下只有一代 isActive
+  generation    Int      @default(1)
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  vector        MistakeChunkVector?
+  parent        MistakeChunk?  @relation("ChunkParent", fields: [parentChunkId], references: [id])
+  children      MistakeChunk[] @relation("ChunkParent")
+
+  @@index([childId, isActive])
+  @@index([mistakeId, strategyVersion, isActive])
+  @@index([childId, textHash])
+  @@schema("mistake")
+}
+
+/// 向量：模型/维度记录在行上，不同模型与维度永不混排（卡片要求）。
+/// embedding 用 pgvector 的 vector 类型，Prisma 不支持读写，统一走原生 SQL。
+model MistakeChunkVector {
+  chunkId    String   @id
+  childId    String
+  mistakeId  String
+  model      String
+  dim        Int
+  /// 向量输入 hash：输入没变可复用，不必重算
+  inputHash  String
+  strategyVersion String
+  embedding  Unsupported("vector")?
+  createdAt  DateTime @default(now())
+  chunk      MistakeChunk @relation(fields: [chunkId], references: [id], onDelete: Cascade)
+
+  @@index([childId, model, dim])
+  @@index([mistakeId])
+  @@schema("mistake")
+}
+
+/// 索引任务（持久化）：embedding 是异步的，进程重启后按 claimedAt 超时重领。
+model MistakeIndexJob {
+  id              String   @id
+  mistakeId       String
+  childId         String
+  /// PENDING | PROCESSING | READY | FAILED
+  status          String   @default("PENDING")
+  strategyVersion String
+  model           String
+  dim             Int
+  attempts        Int      @default(0)
+  /// 索引产出的块数，便于排查「为什么搜不到」
+  chunkCount      Int      @default(0)
+  claimedAt       DateTime?
+  claimOwner      String?
+  errorCode       String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @default(now()) @updatedAt
+
+  @@unique([mistakeId, strategyVersion, model])
+  @@index([status, claimedAt])
+  @@index([childId, status])
+  @@schema("mistake")
+}
+
+/// 模型调用观测（S19 P0 逐服务迁移）：每次 LLM/ASR 调用一行，只读排查用，不进业务链路。
+model LlmCall {
+  callId           String   @id
+  createdAt        DateTime @default(now()) @db.Timestamptz
+  purpose          String
+  provider         String
+  model            String
+  status           String
+  httpStatus       Int?
+  latencyMs        Int
+  promptTokens     Int?
+  completionTokens Int?
+  errorSummary     String?
+  traceId          String?
+  messageId        String?
+  sessionId        String?
+  requestPayload   Json
+  responsePayload  Json?
+  imageRefs        Json?
+
+  @@index([createdAt])
+  @@index([traceId])
+  @@index([messageId])
+  @@schema("mistake")
+}

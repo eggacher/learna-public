@@ -1,0 +1,19 @@
+{
+  "name": "@server/error-tracking",
+  "version": "0.1.1",
+  "private": true,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "node --test test/*.test.cjs"
+  },
+  "dependencies": {
+    "@server/metrics": "workspace:*",
+    "@learna/contracts": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.0"
+  }
+}

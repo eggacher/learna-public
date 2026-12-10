@@ -1,0 +1,151 @@
+// 学情与周报上下文（DDD §4.7 / 技术决策 D2）：只描述 schema "insight"。
+// 学情是投影（可重算），周报是不可回改的快照；两者都不反向驱动上游。
+generator client {
+  provider = "prisma-client-js"
+  output   = "../src/generated/client"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("INSIGHT_DATABASE_URL")
+  schemas  = ["insight"]
+}
+
+/// 知识点学情投影：一个孩子一个知识点一行，值拷贝上游知识点信息（S5 拥有词表，本服务不演化）。
+model KnowledgePointMastery {
+  childId          String
+  knowledgePointId String
+  /// 知识点值拷贝，供列表直接返回，避免每行回查错题服务
+  subject  String
+  category String
+  topic    String
+  label    String
+
+  level                String  @default("INSUFFICIENT_DATA")
+  /// 近期复习正确率；数据不足时为空——不返回比返回 0 更诚实
+  recentAccuracy       Float?
+  sampleCount          Int     @default(0)
+
+  lastRecalculatedAt DateTime @default(now())
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @default(now()) @updatedAt
+
+  @@id([childId, knowledgePointId])
+  @@index([childId, subject])
+  @@schema("insight")
+}
+
+/// 复习作答样本：重算原料**全量保留**（不裁剪到 5 条，5 条只是展示窗口）。
+/// id 就是 attemptId，天生幂等；state 终态不可逆，后到的 completed 不能把作废样本复活。
+model MasterySample {
+  id               String  @id
+  childId          String
+  /// 主要复习知识点；作答没带知识点（未分类/认不出）时为空：仍计入周报作答数，但不进学情
+  knowledgePointId String?
+  scheduleId       String
+  mistakeId        String
+  correct          Boolean @default(false)
+  /// 提交前用过提示：保留记录但不进学情样本（AC-062）
+  hintUsed         Boolean @default(false)
+  attemptedAt      DateTime
+  /// ACTIVE 有效 / EXCLUDED 申诉暂停（可恢复）/ INVALIDATED 作废移出（终态）
+  state            String  @default("ACTIVE")
+
+  createdAt DateTime @default(now())
+
+  @@index([childId, knowledgePointId, attemptedAt])
+  @@index([childId, attemptedAt])
+  @@index([scheduleId])
+  @@index([childId, mistakeId])
+  @@schema("insight")
+}
+
+/// 错题收录记录：周报要按「收录时间/移出时间落窗」计数，所以留原始记录而不是累加计数器
+/// （计数器在事件重放与对账下会漂移）。collectedMistakeCount 由它现算。
+model MistakeRecord {
+  mistakeId        String    @id
+  childId          String
+  knowledgePointId String?
+  collectedAt      DateTime
+  /// 因改判移出的时刻；移出后再恢复会清空（同一 mistakeId 复活）
+  removedAt        DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  @@index([childId, collectedAt])
+  @@index([childId, knowledgePointId])
+  @@schema("insight")
+}
+
+/// 已见到的分类纠正，用于拦截迟到的旧收录和作答事件。
+model ClassificationCorrection {
+  id String @id
+  childId String
+  mistakeId String
+  previousKnowledgePointId String
+  correctedAt DateTime
+  version Int
+
+  @@index([childId, mistakeId, version])
+  @@schema("insight")
+}
+
+/// 周报：childId+weekStart 唯一是「重跑幂等」的依据；PUBLISHED 的快照不回改。
+model WeeklyReport {
+  reportId  String   @id
+  childId   String
+  /// 上海日历日的周一（UTC 零点容器存 @db.Date）
+  weekStart DateTime @db.Date
+  weekEnd   DateTime @db.Date
+
+  status String @default("PENDING") // PENDING | PUBLISHED | FAILED
+  /// 统计快照（WeeklyReportView 去掉定位字段后的形状）：已生成的周报不随数据变化改写
+  snapshot      Json?
+  failureReason String?
+  /// 生成尝试次数：失败重试 3 次后落 FAILED
+  attempts    Int       @default(0)
+  generatedAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  @@unique([childId, weekStart])
+  @@index([childId, weekStart])
+  @@index([status, weekStart])
+  @@schema("insight")
+}
+
+/// 孩子档案：周报生成要遍历「有哪些孩子」，事件里来的档案在此登记。
+model ChildRegistry {
+  childId    String    @id
+  gradeLevel String?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @default(now()) @updatedAt
+
+  @@schema("insight")
+}
+
+/// 重度情绪/安全信号（S8 → S7）：只记「发生过」与时刻，**不存消息原文**（PRD 4.6）。
+/// 周报按 detectedAt 落窗判 hasSevereEmotionAlert；messageId 作主键天生幂等。
+model SevereEmotionAlert {
+  messageId  String   @id
+  childId    String
+  sessionId  String
+  detectedAt DateTime
+
+  createdAt DateTime @default(now())
+
+  @@index([childId, detectedAt])
+  @@schema("insight")
+}
+
+/// 消费方幂等去重（D6：至少一次投递 → eventId 去重）
+model ConsumedEvent {
+  eventId    String   @id
+  eventType  String
+  childId    String?
+  consumedAt DateTime @default(now())
+
+  @@schema("insight")
+}

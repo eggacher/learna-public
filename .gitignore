@@ -1,0 +1,34 @@
+# macOS
+.DS_Store
+
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+dist-dev/
+*.tsbuildinfo
+
+# Prisma 生成代码（显式 output，见各服务 schema.prisma）
+server/apps/*/src/generated/
+
+# Env
+.env
+.env.local
+
+# Logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# S23 本地查看与验证临时文件
+.tmp-s23-*/
+
+# superpowers 会话临时状态
+.superpowers/brainstorm/**/state/
+.superpowers/brainstorm/.last-*
+
+# 批改图片本地存储（S4 首版本地磁盘）
+.data/
+.data-gate/
+.archify/

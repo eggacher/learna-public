@@ -1,0 +1,63 @@
+# Unit 1 Greetings
+hello: 你好；打招呼
+morning: 早上；早晨
+afternoon: 下午
+evening: 傍晚；晚上
+goodbye: 再见
+welcome: 欢迎
+please: 请
+thanks: 感谢；谢谢
+sorry: 对不起；抱歉
+meet: 遇见；认识
+打招呼类单词 hello morning afternoon evening goodbye
+# Unit 2 Family
+father: 爸爸；父亲
+mother: 妈妈；母亲
+brother: 兄；弟
+sister: 姐；妹
+grandpa: 爷爷；外公
+grandma: 奶奶；外婆
+family: 家庭；家人
+cousin: 表兄弟；表姐妹
+parent: 父母
+photo: 照片
+家庭成员单词 father mother brother sister grandpa grandma
+# Unit 3 School Things
+pencil: 铅笔
+ruler: 尺子
+eraser: 橡皮
+schoolbag: 书包
+blackboard: 黑板
+desk: 课桌；书桌
+chair: 椅子
+book: 书；书本
+crayon: 蜡笔
+pen: 钢笔
+文具类单词 pencil ruler eraser schoolbag book pen crayon
+# Unit 4 Food and Drink
+apple: 苹果
+banana: 香蕉
+orange: 橙子；橘子
+grape: 葡萄
+milk: 牛奶
+water: 水
+bread: 面包
+egg: 鸡蛋
+rice: 米饭
+juice: 果汁
+水果食物类单词 apple banana orange grape milk bread egg rice juice
+# Unit 5 Animals
+cat: 猫
+dog: 狗
+bird: 鸟
+fish: 鱼
+rabbit: 兔子
+panda: 熊猫
+tiger: 老虎
+lion: 狮子
+elephant: 大象
+monkey: 猴子
+动物类单词 cat dog bird fish rabbit panda tiger lion elephant monkey
+# 重点句型
+What's this? It's a/an... 用来问答物品名称。
+I like... / Do you like...? 表达喜好并做是非问句。

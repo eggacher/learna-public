@@ -1,0 +1,230 @@
+// 复习调度上下文（DDD §4.5 / 技术决策 D2）：只描述 schema "review"。
+// 一个孩子一道原错题一条调度（childId+mistakeId 唯一）；作答与练习各自留历史。
+generator client {
+  provider = "prisma-client-js"
+  output   = "../src/generated/client"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("REVIEW_DATABASE_URL")
+  schemas  = ["review"]
+}
+
+/// 调度：SM-2 进度 + 每日计划占位。进度与知识点掌握度分开记录，互不推导。
+model ReviewSchedule {
+  id     String @id // ULID
+  childId String
+  mistakeId String
+  subject String // MATH | ENGLISH | UNKNOWN
+
+  /// 知识点值拷贝（S5 拥有词表，本服务不演化），分类未完成时为空
+  knowledgePoint   Json?
+  /// 原题快照：出题与「对照原题」都读它，避免每次都回查错题服务
+  sourceRef        Json?
+  sourceQuestion   String?
+  sourceStudentAnswer String?
+  sourceExplanation   String?
+
+  status String @default("AWAITING") // AWAITING | SCHEDULED_TODAY | COMPLETED_TODAY | SUSPENDED | CANCELLED
+  /// 暂停原因：申诉中 / 待确认（恢复时清空）
+  suspendedReason String?
+
+  /// SM-2 进度
+  repetition   Int   @default(0)
+  easeFactor   Float @default(2.5)
+  intervalDays Int   @default(1)
+
+  /// 上海日历日（UTC 零点容器存 @db.Date）
+  firstReviewDate DateTime @db.Date
+  nextReviewDate  DateTime @db.Date
+  /// 当日计划占位：非空表示已排入该日，重跑安全
+  plannedDate     DateTime? @db.Date
+
+  /// 记录版本：状态迁移与进度变更递增，供下游防乱序
+  version       Int @default(1)
+  /// 已应用的最新错题事件版本：用来丢弃迟到的旧资格事件（来源 revision 冲突同理）
+  sourceVersion Int @default(1)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  attempts    ReviewAttempt[]
+  transitions ReviewScheduleTransition[]
+
+  @@unique([childId, mistakeId])
+  @@index([childId, status, nextReviewDate])
+  @@index([status, plannedDate])
+  @@schema("review")
+}
+
+/// 状态迁移日志：AC-028「记录可追溯」的落点，非法迁移也留痕便于排障。
+model ReviewScheduleTransition {
+  id         String   @id
+  scheduleId String
+  seq        Int
+  fromStatus String?
+  toStatus   String
+  reason     String?
+  occurredAt DateTime @default(now())
+
+  schedule ReviewSchedule @relation(fields: [scheduleId], references: [id])
+
+  @@unique([scheduleId, seq])
+  @@index([scheduleId, occurredAt])
+  @@schema("review")
+}
+
+/// 已见到的分类纠正，防止乱序的旧收录事件重新建出错误分类。
+model ClassificationCorrection {
+  id String @id
+  childId String
+  mistakeId String
+  previousKnowledgePointId String
+  correctedAt DateTime
+  version Int
+
+  @@index([childId, mistakeId, version])
+  @@schema("review")
+}
+
+/// 暂停/恢复消息可能先于收录消息到达，先记住整题资格和版本。
+model SourceEligibilityWatermark {
+  childId String
+  mistakeId String
+  state String
+  sourceVersion Int
+
+  @@id([childId, mistakeId])
+  @@schema("review")
+}
+
+/// 作答（含举一反三练习：scheduleId 为空即为独立练习）。
+/// 生成是异步的：PENDING→READY，失败留 errorCode 与退避，不丢记录。
+model ReviewAttempt {
+  id         String  @id // ULID
+  /// 举一反三练习不挂调度
+  scheduleId String?
+  childId    String
+  mistakeId  String
+
+  status       String  @default("GENERATING") // GENERATING | READY | GENERATION_FAILED | JUDGING | JUDGED | INVALIDATED
+  question     String?
+  /// 服务端核对通过的 A 档图数据，与题目一同持久化。
+  questionDiagram Json?
+  standardAnswer String?
+  /// 是否可本地精确比对（客观计算/填空）；否则走多模态 LLM 判定
+  judgeable    Boolean @default(false)
+  hint         String?
+  /// 答错后展示：先引导思路、后完整解法（S8 前为静态分步文本）
+  explanation  String?
+  mainKnowledgePoint Json?
+  /// 保留原始生成快照；分类被纠正时只撤销其学情归属，不删除作答。
+  knowledgePointInvalidatedAt DateTime?
+  /// 原题题干与来源引用：作答页「对照原题」用；举一反三没有调度可回查，必须存在作答上
+  sourceQuestion String?
+  sourceRef      Json?
+  /// 生成时的模型标识，便于换模型后回溯质量
+  generationModel String?
+
+  result      String? // CORRECT | WRONG | UNDETERMINED
+  judgingMode String? // EXACT | LLM_TEXT | LLM_IMAGE
+  hintUsed    Boolean @default(false)
+  answerText  String?
+  answerImageId String?
+
+  /// 创建与提交各自的幂等键：同键同参返回原结果，同键异参 409（D5）
+  requestKey      String?
+  requestHash     String?
+  submissionKey   String?
+  submissionHash  String?
+
+  /// 判定前的调度进度快照：判定更正/作废时按它回滚重算（AC-028「可追溯」）
+  progressBefore Json?
+  /// 本次判定是否真的推进了进度（UNDETERMINED、用过提示、无效题都为 false）
+  progressApplied Boolean @default(false)
+  /// 作废原因：更正 / 改判移出 / 题目本身有误
+  invalidatedReason String?
+
+  errorCode String?
+  /// 生成失败退避：与错题分类 worker 同款「领取—退避」纪律，重启可恢复
+  genAttempts    Int       @default(0)
+  genNextAt      DateTime?
+  genClaimedAt   DateTime?
+  genClaimOwner  String?
+
+  createdAt   DateTime  @default(now())
+  submittedAt DateTime?
+  judgedAt    DateTime?
+
+  schedule ReviewSchedule? @relation(fields: [scheduleId], references: [id])
+
+  @@unique([childId, requestKey])
+  @@index([childId, createdAt])
+  @@index([scheduleId])
+  @@index([status, genNextAt])
+  @@schema("review")
+}
+
+/// 每日计划快照：唯一约束保证「一个孩子一天只发一次 daily-plan-created」——
+/// 计划任务重跑（运维手工触发、进程重启）不会让 S9 重复推送。
+model ReviewDailyPlan {
+  childId     String
+  planDate    DateTime @db.Date
+  plannedCount Int
+  /// 事件已发布的时刻；为空表示本次运行还没发（重跑时补发）
+  publishedAt DateTime?
+  createdAt   DateTime @default(now())
+
+  @@id([childId, planDate])
+  @@index([planDate])
+  @@schema("review")
+}
+
+/// 纸面作答照片：沿用 grading/mistake 的本地磁盘 + 签名路由模式，生产换 OSS 只换适配器。
+model ReviewImage {
+  id          String   @id
+  childId     String
+  storageKey  String
+  contentType String
+  byteSize    Int
+  createdAt   DateTime @default(now())
+
+  @@index([childId, createdAt])
+  @@schema("review")
+}
+
+/// 消费方幂等去重（D6：至少一次投递 → eventId 去重）
+model ConsumedEvent {
+  eventId    String   @id
+  eventType  String
+  childId    String?
+  consumedAt DateTime @default(now())
+
+  @@schema("review")
+}
+
+/// 模型调用观测（S19 P0 逐服务迁移）：出题与判定的每次模型调用一行，只读排查用。
+model LlmCall {
+  callId           String   @id
+  createdAt        DateTime @default(now()) @db.Timestamptz
+  purpose          String
+  provider         String
+  model            String
+  status           String
+  httpStatus       Int?
+  latencyMs        Int
+  promptTokens     Int?
+  completionTokens Int?
+  errorSummary     String?
+  traceId          String?
+  messageId        String?
+  sessionId        String?
+  requestPayload   Json
+  responsePayload  Json?
+  imageRefs        Json?
+
+  @@index([createdAt])
+  @@index([traceId])
+  @@index([messageId])
+  @@schema("review")
+}

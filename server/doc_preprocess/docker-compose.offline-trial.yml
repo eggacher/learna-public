@@ -1,0 +1,4 @@
+services:
+  doc-preprocess:
+    # 此镜像先由 Dockerfile.offline-trial 构建；启动时使用 --no-build。
+    image: learna-doc-preprocess:offline-trial

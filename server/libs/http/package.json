@@ -1,0 +1,23 @@
+{
+  "name": "@server/http",
+  "version": "0.1.0",
+  "private": true,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@nestjs/common": "^11.0.0",
+    "@server/error-tracking": "workspace:^",
+    "@server/log": "workspace:*",
+    "dotenv": "^16.4.5",
+    "reflect-metadata": "^0.2.2",
+    "ulid": "^2.3.0"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.0"
+  }
+}

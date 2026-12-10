@@ -1,0 +1,114 @@
+:root {
+  color-scheme: light dark;
+  font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
+body {
+  margin: 0;
+  background: #f5f6f8;
+  color: #1c1e21;
+}
+
+.page {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 24px 16px 48px;
+}
+
+h1 {
+  font-size: 22px;
+}
+
+h2 {
+  font-size: 17px;
+  margin-top: 32px;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+
+.card {
+  background: #fff;
+  border-radius: 10px;
+  padding: 14px 16px;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 8%);
+}
+
+.card-title {
+  font-size: 13px;
+  color: #5f6672;
+}
+
+.card-value {
+  font-size: 28px;
+  font-weight: 700;
+  margin: 6px 0;
+}
+
+.card-detail {
+  font-size: 12px;
+  color: #7a808c;
+}
+
+.banner {
+  background: #fde8e8;
+  color: #b42318;
+  border-radius: 8px;
+  padding: 10px 14px;
+  margin-bottom: 16px;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  background: #fff;
+  border-radius: 10px;
+  overflow: hidden;
+  font-size: 13px;
+}
+
+th,
+td {
+  text-align: left;
+  padding: 8px 12px;
+  border-bottom: 1px solid #eef0f3;
+}
+
+th {
+  background: #fafbfc;
+  color: #5f6672;
+}
+
+.empty {
+  color: #7a808c;
+  font-size: 13px;
+}
+
+@media (prefers-color-scheme: dark) {
+  body {
+    background: #14161a;
+    color: #e8eaee;
+  }
+
+  .card,
+  table {
+    background: #1e2128;
+  }
+
+  th {
+    background: #23262e;
+    color: #9aa1ad;
+  }
+
+  td,
+  th {
+    border-bottom-color: #2a2e37;
+  }
+
+  .banner {
+    background: #3a1d1d;
+  }
+}

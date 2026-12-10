@@ -1,0 +1,33 @@
+# 正式发布使用当前源码构建镜像，只固定十个业务容器的日志方式。
+# 与 docker-compose.yml 一同使用；不指定 image，避免将后续发布锁定在旧版本。
+#
+# 业务日志按时间保留（不超过 30 天）：容器日志走 journald，保留期由同目录 journald-learna.conf 决定。
+# 前置条件是主机已安装该文件；只发布不安装时日志照常可读，但没有时间上限。
+# 只影响这十个容器，不修改 Docker 守护进程配置；docker compose logs 照常可用，
+# 也可用 journalctl CONTAINER_NAME=<容器名> -o cat 读原始 JSON 行。
+x-learna-logging: &learna-logging
+  driver: journald
+  options:
+    tag: 'learna-{{.Name}}'
+
+services:
+  gateway:
+    logging: *learna-logging
+  account:
+    logging: *learna-logging
+  task:
+    logging: *learna-logging
+  grading:
+    logging: *learna-logging
+  mistake:
+    logging: *learna-logging
+  review:
+    logging: *learna-logging
+  insight:
+    logging: *learna-logging
+  tutor:
+    logging: *learna-logging
+  notify:
+    logging: *learna-logging
+  material:
+    logging: *learna-logging

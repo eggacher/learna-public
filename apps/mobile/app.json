@@ -1,0 +1,77 @@
+{
+  "expo": {
+    "name": "时习之",
+    "slug": "shixizhi",
+    "version": "1.0.0",
+    "orientation": "default",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true,
+      "requireFullScreen": true,
+      "infoPlist": {
+        "NSSpeechRecognitionUsageDescription": "小书童要听你说题：用系统语音识别把你的话转成文字。",
+        "NSMicrophoneUsageDescription": "小书童要听你说题：录下你的话并转成文字。"
+      },
+      "bundleIdentifier": "com.shixizhi"
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#18263B",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "package": "com.shixizhi",
+      "permissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.CAMERA",
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
+      ]
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "single",
+      "favicon": "./assets/favicon.png"
+    },
+    "scheme": "shixizhi",
+    "plugins": [
+      "expo-router",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "选择作业照片，用于检查作业原型演示。",
+          "cameraPermission": "拍摄单页作业，用于检查作业原型演示。",
+          "microphonePermission": "小书童要听你说题：录下你的话并转成文字，填进输入框由你自己确认后再发。"
+        }
+      ],
+      "expo-font",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "小书童要用相机拍下题目，拍完你可以圈一圈、裁一裁再问。"
+        }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "小书童要听你说题：录下你的话并转成文字，填进输入框由你自己确认后再发。",
+          "recordAudioAndroid": true
+        }
+      ],
+      "./plugins/withJPush",
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "小书童要听你说题：录下你的话并转成文字。",
+          "speechRecognitionPermission": "小书童要听你说题：用系统语音识别把你的话转成文字。"
+        }
+      ]
+    ],
+    "extra": {
+      "jpushAppKey": "011259590e23b62a01033710"
+    }
+  }
+}

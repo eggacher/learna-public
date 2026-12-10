@@ -1,0 +1,38 @@
+{
+  "name": "@server/task",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "prebuild": "prisma generate",
+    "build": "nest build",
+    "start:dev": "nest start --watch --path tsconfig.dev.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@learna/contracts": "workspace:*",
+    "@nestjs/common": "^11.0.0",
+    "@nestjs/core": "^11.0.0",
+    "@nestjs/platform-express": "^11.0.0",
+    "@prisma/client": "^6.2.0",
+    "@server/auth": "workspace:*",
+    "@server/bus": "workspace:*",
+    "@server/clock": "workspace:^",
+    "@server/http": "workspace:*",
+    "@server/log": "workspace:*",
+    "@server/metrics": "workspace:*",
+    "@server/llm": "workspace:*",
+    "@server/scheduler": "workspace:*",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.1"
+  },
+  "devDependencies": {
+    "@nestjs/cli": "^11.0.0",
+    "@nestjs/schematics": "^11.0.0",
+    "@types/express": "^5.0.0",
+    "@types/node": "^22.10.0",
+    "amqplib": "^0.10.5",
+    "prisma": "^6.2.0",
+    "typescript": "^5.7.0",
+    "vitest": "^3.0.0"
+  }
+}

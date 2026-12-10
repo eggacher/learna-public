@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.venv/
+weights/
+wheelhouse/
+tests/
+scripts/
+.gitignore
+.env
+.env.*

@@ -1,0 +1,84 @@
+// 账号与档案上下文（DDD §4.1 / 技术决策 D2）
+// 每服务独立 schema：本文件只描述 schema "account"，连接账号只授权这一个 schema。
+generator client {
+  provider = "prisma-client-js"
+  output   = "../src/generated/client"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("ACCOUNT_DATABASE_URL")
+  schemas   = ["account"]
+}
+
+
+model Parent {
+  id           String   @id // ULID
+  username     String   @unique
+  /// argon2id 哈希；S0 遗留临时行允许 NULL（无法登录）
+  passwordHash String?
+  createdAt    DateTime @default(now()) @map("createdAt")
+
+  children      Child[]
+  refreshTokens RefreshToken[]
+
+  @@schema("account")
+}
+
+model Child {
+  id         String   @id
+  parentId   String
+  nickname   String
+  gradeLevel String // GRADE_3..GRADE_9
+  createdAt  DateTime @default(now()) @map("createdAt")
+
+  avatarUrl String?
+  textbookMath String?
+  textbookEnglish String?
+  reviewLimit Int @default(10)
+  pendingReviewLimit Int?
+  pendingEffectiveFrom DateTime? @db.Date
+  guardianConsentAt DateTime? @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt
+
+  parent Parent @relation(fields: [parentId], references: [id])
+
+  @@index([parentId])
+  @@schema("account")
+}
+
+/// 消费方幂等去重（D6：至少一次投递 → eventId 去重，保留 30 天）
+model ConsumedEvent {
+  eventId     String   @id
+  consumedAt  DateTime @default(now()) @map("consumedAt")
+
+  @@schema("account")
+}
+
+/// refresh 令牌（D4）：不透明随机串，库里只存 sha256；轮换制（旧的用一次即吊销）
+model RefreshToken {
+  id          String    @id
+  parentId    String
+  deviceLabel String    @default("default") @map("deviceLabel")
+  tokenHash   String    @unique
+  expiresAt   DateTime  @map("expiresAt")
+  revokedAt   DateTime? @map("revokedAt")
+  createdAt   DateTime  @default(now()) @map("createdAt")
+
+  parent Parent @relation(fields: [parentId], references: [id])
+
+  @@index([parentId])
+  @@schema("account")
+}
+
+/// S0 冒烟调试表：订阅 task.# 事件后落此表，供冒烟脚本断言。S1 起可移除。
+model S0DebugEvent {
+  eventId     String   @id
+  eventType   String
+  childId     String?
+  traceId     String
+  occurredAt  DateTime @map("occurredAt")
+  consumedAt  DateTime @default(now()) @map("consumedAt")
+
+  @@schema("account")
+}

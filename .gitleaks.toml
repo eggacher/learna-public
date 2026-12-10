@@ -1,0 +1,30 @@
+# gitleaks 配置：沿用默认规则，只放行明确的假阳性和占位符。
+# 与 scripts/publish-open-source.sh 和 .github/workflows/secret-scan.yml 配合。
+# 本地用法：gitleaks dir . --config .gitleaks.toml
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "第三方锁文件与预编译框架里的哈希、CodeResources 清单不是凭据"
+paths = [
+  '''apps/mobile/ios/''',
+  '''apps/mobile/android/''',
+  '''Podfile\.lock$''',
+  '''Pods/''',
+]
+
+[[allowlists]]
+description = "示例配置与本地开发默认口令，故意保留以便他人起栈"
+paths = [
+  '''\.env\.example$''',
+  '''infra/postgres/.*\.sql$''',
+  '''.*\.test\.(ts|mjs|js)$''',
+]
+
+[[allowlists]]
+description = "文档里的占位符与示例值"
+regexes = [
+  '''dev-secret-change-me''',
+  '''dev-internal-change-me''',
+  '''__change_me__''',
+]

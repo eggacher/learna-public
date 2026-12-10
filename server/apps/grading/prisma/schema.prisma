@@ -1,0 +1,246 @@
+// 批改上下文（DDD §4.3 / 技术决策 D2）：只描述 schema "grading"。
+// 图片长期保留、报告不可编辑；判定只是建议，入库必须经错题服务（S5）确认。
+generator client {
+  provider = "prisma-client-js"
+  output   = "../src/generated/client"
+}
+
+datasource db {
+  provider = "postgresql"
+  url       = env("GRADING_DATABASE_URL")
+  schemas   = ["grading"]
+}
+
+/// 上传的作业照片。存储键与 OSS 对象键同构，便于后续切换存储适配器。
+model GradingImage {
+  id          String   @id
+  childId     String
+  storageKey  String
+  contentType String
+  byteSize    Int
+  width       Int?
+  height      Int?
+  createdAt   DateTime @default(now())
+
+  report GradingReport?
+  gpuPreviews GradingGpuPreview[]
+
+  @@index([childId, createdAt])
+  @@schema("grading")
+}
+
+/// 一次 GPU 预览使用不可变处理图；题框确认时必须回到同一张图。
+model GradingGpuPreview {
+  id                  String   @id
+  childId             String
+  imageId             String
+  processedStorageKey String
+  width               Int
+  height              Int
+  candidates          Json
+  /// 草稿只保存各候选的正文区域，原始候选与共同材料不被覆盖。
+  draftRegions        Json?
+  /// 扩展草稿允许调整题目结构与共同材料；原始候选始终不变。
+  draftPlan           Json?
+  revision            Int      @default(0)
+  /// 明确确认后冻结草稿，避免并发修改已用于批改的题框。
+  confirmedAt         DateTime?
+  createdAt           DateTime @default(now())
+
+  image GradingImage @relation(fields: [imageId], references: [id], onDelete: Restrict)
+  report GradingReport?
+  /// 反向：以该快照为待确认预览的报告（业务上一份图只有一份报告，至多一条）。
+  pendingReports GradingReport[] @relation("PendingPreview")
+
+  @@index([childId, imageId, createdAt])
+  @@index([childId, createdAt, id])
+  @@schema("grading")
+}
+
+/// 一页一份报告。图片与报告一对一：一页只批一次，重拍是新报告。
+model GradingReport {
+  id          String   @id
+  childId     String
+  imageId     String   @unique
+  subject     String? // MATH | ENGLISH：模型识别后回填，处理中为 null
+  taskId      String? // 完成任务后的检查带入；自主检查为空
+  status      String   @default("PROCESSING") // PROCESSING | COMPLETED | FAILED | PENDING_CONFIRM
+  failureCode String?
+  /// 切题或图片存在可能遗漏的风险，报告应提醒用户；旧报告默认为否。
+  possibleMissingQuestions Boolean @default(false)
+  /// 实际批改用图的存储键（矫正后）；未处理为空，此时展示原图。
+  processedStorageKey String?
+  /// 处理图对应的预处理说明码（如 baidu-v2-c），仅用于排障，不对外承诺。
+  preprocessingCode   String?
+  /// 人工确认的 GPU 预览及当时的题目结构；普通报告为空。
+  gpuPreviewId        String?  @unique
+  confirmedGpuQuestions Json?
+  /// 机器切题未过健康判据时自动保存的预览快照；家长确认后置空。
+  pendingPreviewId    String?
+  /// 最近一次进入处理队列的时间；迁移前的报告为空，不能用创建时间推算。
+  queuedAt     DateTime? @default(now())
+  /// 处理领取状态：进程重启后按 claimedAt 超时重新领取，避免报告永远卡在处理中。
+  claimedAt    DateTime?
+  claimOwner   String?
+  attemptCount Int      @default(0)
+  /// 非空表示「只重检这一题」：调框确认后置位，处理进程只重判该题，不重跑切题。
+  recheckFrameId String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+
+  image  GradingImage   @relation(fields: [imageId], references: [id])
+  gpuPreview GradingGpuPreview? @relation(fields: [gpuPreviewId], references: [id], onDelete: Restrict)
+  /// 健康判据未过时自动保存的待确认预览；家长确认后报告复活继续批改，字段即清空。
+  pendingPreview GradingGpuPreview? @relation("PendingPreview", fields: [pendingPreviewId], references: [id], onDelete: Restrict)
+  frames QuestionFrame[]
+
+  @@index([childId, createdAt])
+  @@index([status])
+  @@schema("grading")
+}
+
+/// 逐题判定行；revision 由题框调整/申诉推进，旧版本写入一律拒绝。
+model QuestionFrame {
+  id                 String   @id
+  reportId           String
+  childId            String
+  frameIndex         Int
+  bboxX              Float
+  bboxY              Float
+  bboxWidth          Float
+  bboxHeight         Float
+  /// 多区域正文与共同材料，旧记录为空时沿用单框。
+  contentRegions     Json?
+  question           String   @default("")
+  studentAnswer      String   @default("")
+  result             String   @default("PENDING") // PENDING | CORRECT | WRONG | UNDETERMINED
+  explanation        String   @default("")
+  /// 多小题讲解分段；旧报告与单小题题为空，前端回落整段 explanation。
+  explanationItems   Json?
+  /// 小题间的依附关系；空视同 SHARED（整框收录）
+  itemRelation       String?
+  errorReason        String?
+  knowledgePointName String?
+  /// 视觉判定置信度；低于阈值的题会带裁图再复核一次，留档便于调阈值。
+  confidence         Float?
+  appealStatus       String   @default("NONE") // NONE | APPEALING | UPHELD | OVERTURNED | UNDETERMINED
+  /// 申诉复核中无法判断时的说明（缺什么信息），供前端解释。
+  appealNote         String?
+  revision           Int      @default(1)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @default(now()) @updatedAt
+
+  report GradingReport @relation(fields: [reportId], references: [id])
+
+  @@unique([reportId, frameIndex])
+  @@index([childId])
+  @@schema("grading")
+}
+
+/// 幂等记录：同 key 同参数返回原报告，同 key 不同参数 409。
+model GradingRequest {
+  childId    String
+  requestKey String
+  requestHash String
+  reportId   String
+  createdAt  DateTime @default(now())
+
+  @@id([childId, requestKey])
+  @@schema("grading")
+}
+
+/// 申诉：说明选填，可附补充图；无新信息不得重复复核。
+model GradingAppeal {
+  id                    String   @id
+  childId               String
+  frameId               String
+  reportId              String
+  note                  String?
+  supplementaryImageId  String?
+  status                String   @default("APPEALING") // APPEALING | UPHELD | OVERTURNED | UNDETERMINED
+  previousResult        String
+  newResult             String?
+  revision              Int
+  /// 输入摘要：用于判断「是否带来新信息」，避免无意义重复复核。
+  inputHash             String
+  /// 复核阶段：说明补充了什么（说明/补图），落库便于追溯「为什么这次算新信息」。
+  resolutionNote        String?
+  claimedAt             DateTime?
+  claimOwner            String?
+  attemptCount          Int      @default(0)
+  createdAt             DateTime @default(now())
+  resolvedAt            DateTime?
+
+  @@index([frameId, createdAt])
+  @@index([childId])
+  @@schema("grading")
+}
+
+/// 每次执行的分阶段流水账：用于恢复、追溯与回答「为什么这题判错了」。
+model GradingAttempt {
+  id           String   @id
+  reportId     String
+  childId      String
+  attemptNo    Int
+  stage        String // PREPROCESS | PAPERCUT | GROUP | GRADE | PERSIST
+  status       String // RUNNING | SUCCEEDED | FAILED | SUPERSEDED
+  provider     String? // fake | baidu | deepseek
+  modelVersion String?
+  errorCode    String?
+  errorDetail  String?
+  startedAt    DateTime @default(now())
+  finishedAt   DateTime?
+
+  @@index([reportId, attemptNo])
+  @@index([childId, startedAt])
+  @@schema("grading")
+}
+
+/// 题框版本快照：调框与复核都会推进 revision，旧判定留档而不是被覆盖。
+model QuestionFrameRevision {
+  id          String   @id
+  frameId     String
+  reportId    String
+  childId     String
+  revision    Int
+  bboxX       Float
+  bboxY       Float
+  bboxWidth   Float
+  bboxHeight  Float
+  contentRegions Json?
+  result      String
+  explanation String   @default("")
+  /// 变更来源：ADJUST（调框重检）| APPEAL（申诉复核）
+  source      String
+  createdAt   DateTime @default(now())
+
+  @@unique([frameId, revision])
+  @@index([reportId, createdAt])
+  @@schema("grading")
+}
+
+/// 模型调用观测（S19 P0 逐服务迁移）：批改各供应商调用的每一次请求一行，只读排查用。
+model LlmCall {
+  callId           String   @id
+  createdAt        DateTime @default(now()) @db.Timestamptz
+  purpose          String
+  provider         String
+  model            String
+  status           String
+  httpStatus       Int?
+  latencyMs        Int
+  promptTokens     Int?
+  completionTokens Int?
+  errorSummary     String?
+  traceId          String?
+  messageId        String?
+  sessionId        String?
+  requestPayload   Json
+  responsePayload  Json?
+  imageRefs        Json?
+
+  @@index([createdAt])
+  @@index([traceId])
+  @@index([messageId])
+  @@schema("grading")
+}

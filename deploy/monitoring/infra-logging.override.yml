@@ -1,0 +1,20 @@
+# 仅在确认节点名和数据卷后用于服务器；防止重建 RabbitMQ 时指向空数据目录。
+x-infra-logging: &infra-logging
+  driver: json-file
+  options:
+    max-size: '50m'
+    max-file: '5'
+
+services:
+  postgres:
+    logging: *infra-logging
+  rabbitmq:
+    hostname: ${LEARNA_RABBITMQ_HOSTNAME:?必须提供现有 RabbitMQ 主机名}
+    logging: *infra-logging
+    volumes:
+      - learna_rabbitmq_existing:/var/lib/rabbitmq
+
+volumes:
+  learna_rabbitmq_existing:
+    external: true
+    name: ${LEARNA_RABBITMQ_VOLUME:?必须提供现有 RabbitMQ 数据卷名}

@@ -1,0 +1,203 @@
+// 小书童辅导上下文（DDD §4.6 / 技术决策 D2、D5）：只描述 schema "tutor"。
+// 会话与消息是孩子的对话事实，回应由 worker 异步生成；情绪分档只落服务端，不回传孩子端。
+generator client {
+  provider = "prisma-client-js"
+  output   = "../src/generated/client"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("TUTOR_DATABASE_URL")
+  schemas  = ["tutor"]
+}
+
+/// 外部模型调用观测数据，与对话事实分离；媒体只存摘要。
+model LlmCall {
+  callId           String   @id
+  createdAt        DateTime @default(now()) @db.Timestamptz
+  purpose          String
+  provider         String
+  model            String
+  status           String
+  httpStatus       Int?
+  latencyMs        Int
+  promptTokens     Int?
+  completionTokens Int?
+  errorSummary     String?
+  traceId          String?
+  messageId        String?
+  sessionId        String?
+  requestPayload   Json
+  responsePayload  Json?
+  imageRefs        Json?
+
+  @@index([createdAt])
+  @@index([traceId])
+  @@index([messageId])
+  @@schema("tutor")
+}
+
+/// 对话会话：两个入口（GENERAL_CHAT 解惑 / FOCUS_HELP 专注求助），无模式切换（拍板 #1）。
+/// FOCUS_HELP 的任务标题与学科是建会话时拷贝的快照，不回查 task。
+model TutorSession {
+  sessionId String @id
+  childId   String
+  /// GENERAL_CHAT | FOCUS_HELP
+  type      String
+  /// 专注求助关联的任务；解惑会话为空
+  relatedTaskId String?
+  /// 任务上下文快照（展示性信息，拍板 #1）
+  taskTitle String?
+  subject   String?
+
+  /// 建会话幂等键：同 key 同参返回原会话，异参 409（D5）
+  requestKey  String?
+  requestHash String?
+
+  /// 列表标题摘要：GENERAL_CHAT 取首条孩子消息，FOCUS_HELP 取任务标题
+  title String
+  /// 窗口外旧轮的压缩结论（拍板 #14，超窗才生成）
+  rollingSummary String?
+
+  status String @default("OPEN") // OPEN | CLOSED
+
+  createdAt     DateTime @default(now())
+  lastMessageAt DateTime @default(now())
+  messages      ChatMessage[]
+
+  @@unique([childId, requestKey])
+  @@index([childId, lastMessageAt])
+  @@index([childId, type, status])
+  @@schema("tutor")
+}
+
+/// 对话消息：孩子消息与服务端回应共用一张表，role 区分。
+/// text 存**原始 Markdown 源文**（拍板 #10）：换渲染方案不动数据，TTS/审计都从源文出发。
+model ChatMessage {
+  messageId String @id
+  sessionId String
+  childId   String
+
+  role String // CHILD | ASSISTANT
+  text String @default("")
+
+  /// 孩子消息可带一张图/一段录音（媒体表主键）；回应消息恒空
+  imageRef String?
+  audioRef String?
+
+  /// 「还是不会，看完整解法」按钮的固定载荷（拍板 #2）
+  stillStuck Boolean @default(false)
+
+  /// 孩子消息的情绪分档（NONE/MILD/SEVERE/INAPPROPRIATE），只落服务端
+  emotionLevel String @default("NONE")
+  /// 意图分档（五类，拍板 #15），只落服务端供评测与排障
+  intent String?
+
+  /// 多命中候选卡片（拍板 #3），仅回应消息携带
+  clarificationOptions Json?
+  /// 听写词表/候选卡片（S13），仅回应消息携带：{ card } 唯一命中 / { candidates } 多候选
+  dictationCard Json?
+  /// 联网查资料的来源链接（2026-12-07），仅 WEB_LOOKUP 回应携带：实际查询词 + 来源列表
+  webSources Json?
+  /// 完整解法（拍板 #2），仅 stillStuck 触发的回应携带
+  fullSolution String?
+  /// 讲解动画产物引用（S18 拍板 #13 方案 B）：解法先落先达，动画就绪后补到同一条消息；
+  /// 视图组装时按 artifact 状态换签名 URL，GENERATING/ABANDONED 不出卡
+  animationRef String?
+  /// 本条解法的动画生成状态；空值表示未尝试或历史消息。
+  animationState String?
+  /// 动画制作进度（S18 拍板 #17）：{ phase, step?, plannedCuts? }，只有阶段码和个数；动画结束后清空
+  animationProgress Json?
+  /// 动画没做成的原因分类（S18 拍板 #17）：NOT_SUPPORTED / PROBLEM_UNCLEAR / ATTEMPTS_EXHAUSTED / UNAVAILABLE
+  animationFailReason String?
+  /// 可朗读标记（拍板 #6/#13）
+  speakable    Boolean?
+
+  modelVersion String?
+  /// 本轮决策记录（S32），仅回应消息携带：分支、会话工具结果、取证状态，只有固定枚举不含原文
+  turnTrace    Json?
+
+  /// 孩子消息的回应状态：PROCESSING 生成中 / COMPLETED 已落回应 / FAILED 生成失败（明确失败码）
+  replyState     String @default("COMPLETED")
+  replyErrorCode String?
+  /// 回应进行中的已完成句段；最终回复落库后清空，便于断线恢复。
+  replyPartialText String?
+  replyPartialSolution String?
+  /// worker 领取：进程崩在中途时按 claimedAt 超时重新领取
+  claimedAt    DateTime?
+  claimOwner   String?
+  attemptCount Int      @default(0)
+
+  /// 发送幂等键：同 session 内同 key 同参返回原消息，异参 409
+  requestKey  String?
+  requestHash String?
+
+  /// 排障链路（D6）：回应事件沿用发起消息的 traceId
+  traceId String?
+
+  createdAt DateTime @default(now())
+
+  session TutorSession @relation(fields: [sessionId], references: [sessionId])
+
+  @@unique([sessionId, requestKey])
+  @@index([sessionId, createdAt])
+  @@index([sessionId, replyState])
+  @@schema("tutor")
+}
+
+/// 对话媒体：图片与录音都存本地磁盘（换 OSS 只换适配器，D9），URL 走短时效签名。
+model TutorMedia {
+  mediaId     String @id
+  childId     String
+  kind        String // IMAGE | AUDIO
+  storageKey  String
+  contentType String
+  byteSize    Int
+  /// 录音时长（毫秒）：客户端不传则空，转写不依赖它
+  durationMs  Int?
+  /// ASR 转写文本（C 步）：落库后同一条录音重试不再重复计费；空表示还没转写
+  transcript           String?
+  /// 转写用的供应商（fake/baidu），出问题时看得出是哪家识别的
+  transcriptProvider   String?
+  transcribedAt        DateTime?
+  width       Int?
+  height      Int?
+  sessionId   String?
+
+  createdAt DateTime @default(now())
+
+  @@index([childId, createdAt])
+  @@schema("tutor")
+}
+
+/// 讲解动画产物（S18 拍板 #10/#12）：题型+题面指纹内容寻址，同题全网一份；
+/// sceneScript 是权威数据（OSS 上的 HTML 只是渲染快照），换引擎重渲染不动数据。
+model AnimationArtifact {
+  artifactId  String @id
+  /// sha256(题型\n题面)，唯一；并发同题只生成一份，后到者等状态
+  fingerprint String @unique
+  /// chicken-rabbit / general-horse / auto（自动生成）
+  model       String
+  /// 过验证的 SceneScript v1（contracts）；GENERATING/ABANDONED 时为空
+  sceneScript Json?
+  /// 渲染产物 OSS 键：animation/{fingerprint}.html；READY 后非空
+  ossKey      String?
+  /// GENERATING → READY（过验证）/ ABANDONED（超预算/验证不过，无卡）
+  status      String @default("GENERATING")
+  /// 验证失败的可读理由（回炉与排障用），READY 后清空
+  verifyIssues Json?
+  /// 生成用的模型/模板标识（排障：看得出是快道还是自动道）
+  modelVersion String?
+  /// scene（场景脚本，缺省）/ free-page（自由页道，S23）
+  kind        String  @default("scene")
+  /// 自由页的模型页面源文（权威数据）；对象存储上的 HTML 只是渲染快照。自由页 READY 后非空
+  pageSource  String?
+  /// 自由页元信息：标题、幕数、提示版本
+  pageMeta    Json?
+  /// 自由页检查报告：每项检查结果、越界记录、调用数、耗时、token
+  checkReport Json?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@schema("tutor")
+}

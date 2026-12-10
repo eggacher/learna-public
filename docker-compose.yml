@@ -1,0 +1,302 @@
+# 全栈 docker compose：九个服务 + postgres/rabbitmq，产线 GPU 机与本地 pnpm up 共用。
+#
+# 配置注入方式：
+#   - env_file 把同目录 .env 整体带进容器（模型凭据、JWT、INTERNAL_TOKEN、调度开关等）；
+#   - environment 只放「容器网络内必须改写」的项：数据库指向 postgres 容器、跨服务 URL 用
+#     容器 DNS、端口用各服务自己的 *_PORT 变量（服务读 ACCOUNT_PORT 这类名字，不是 PORT），
+#     environment 优先级高于 env_file，所以 .env 里的 localhost 形态不会漏进容器。
+#   - 端口默认只绑 127.0.0.1（BIND_HOST 可覆盖），frpc/本机 curl 都走 127.0.0.1。
+#
+# 镜像自带迁移：容器启动先 prisma migrate deploy（见 Dockerfile CMD），幂等。
+
+# 服务公共默认值：重启策略、.env 注入、基础设施依赖（build/环境变量各服务自带）。
+x-service: &service
+  restart: unless-stopped
+  env_file:
+    - path: .env
+      required: false
+  depends_on:
+    postgres: { condition: service_healthy }
+    rabbitmq: { condition: service_healthy }
+
+services:
+  postgres:
+    # pgvector 镜像用于错题本语义检索（D2 选型）；它是 postgres:17 的 Debian 构建，
+    # 数据目录与官方 postgres:17 兼容，已有 pgdata 卷可直接复用。
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: learna
+      POSTGRES_PASSWORD: learna
+      POSTGRES_DB: learna
+    volumes:
+      - ./infra/postgres:/docker-entrypoint-initdb.d:ro
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "${BIND_HOST:-127.0.0.1}:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U learna -d learna"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    restart: unless-stopped
+    ports:
+      - "${BIND_HOST:-127.0.0.1}:5672:5672"
+      - "${BIND_HOST:-127.0.0.1}:15672:15672" # 管理台：SSH 隧道后 http://localhost:15672 guest/guest
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  account:
+    <<: *service
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args: { SERVICE: account }
+    environment:
+      ACCOUNT_PORT: "3001"
+      ACCOUNT_DATABASE_URL: postgres://account_user:account_pass@postgres:5432/learna?schema=account
+      RABBITMQ_URL: amqp://rabbitmq:5672
+    ports:
+      - "${BIND_HOST:-127.0.0.1}:3001:3001"
+    healthcheck: &svc-health
+      test: ["CMD-SHELL", "node -e \"fetch('http://localhost:3001/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  task:
+    <<: *service
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args: { SERVICE: task }
+    environment:
+      TASK_PORT: "3002"
+      TASK_DATABASE_URL: postgres://task_user:task_pass@postgres:5432/learna?schema=task
+      RABBITMQ_URL: amqp://rabbitmq:5672
+    ports:
+      - "${BIND_HOST:-127.0.0.1}:3002:3002"
+    healthcheck:
+      <<: *svc-health
+      test: ["CMD-SHELL", "node -e \"fetch('http://localhost:3002/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+
+  grading:
+    <<: *service
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args: { SERVICE: grading }
+    environment:
+      GRADING_PORT: "3003"
+      GRADING_DATABASE_URL: postgres://grading_user:grading_pass@postgres:5432/learna?schema=grading
+      RABBITMQ_URL: amqp://rabbitmq:5672
+      TASK_URL: http://task:3002
+      GRADING_STORAGE_DIR: /data/grading
+      # 切题/增强服务是宿主机的独立 compose（GPU 依赖重，不进本栈）；容器到宿主 published
+      # 端口必须走 host.docker.internal（host-gateway 解析到 docker0 网关），且宿主侧该端口
+      # 要绑 0.0.0.0——绑 127.0.0.1 时容器内根本连不到（曾表现为 MODEL_UNAVAILABLE）。
+      GRADING_GPU_PREVIEW_URL: http://host.docker.internal:31888
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - gradingdata:/data/grading
+    ports:
+      - "${BIND_HOST:-127.0.0.1}:3003:3003"
+    healthcheck:
+      <<: *svc-health
+      test: ["CMD-SHELL", "node -e \"fetch('http://localhost:3003/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+
+  mistake:
+    <<: *service
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args: { SERVICE: mistake }
+    environment:
+      MISTAKE_PORT: "3004"
+      MISTAKE_DATABASE_URL: postgres://mistake_user:mistake_pass@postgres:5432/learna?schema=mistake
+      RABBITMQ_URL: amqp://rabbitmq:5672
+      GRADING_INTERNAL_URL: http://grading:3003
+      MISTAKE_STORAGE_DIR: /data/mistake
+    volumes:
+      - mistakedata:/data/mistake
+    ports:
+      - "${BIND_HOST:-127.0.0.1}:3004:3004"
+    healthcheck:
+      <<: *svc-health
+      test: ["CMD-SHELL", "node -e \"fetch('http://localhost:3004/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+
+  review:
+    <<: *service
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args: { SERVICE: review }
+    environment:
+      REVIEW_PORT: "3006"
+      MISTAKE_INTERNAL_URL: http://mistake:3004
+      REVIEW_DATABASE_URL: postgres://review_user:review_pass@postgres:5432/learna?schema=review
+      RABBITMQ_URL: amqp://rabbitmq:5672
+      ACCOUNT_INTERNAL_URL: http://account:3001
+      REVIEW_STORAGE_DIR: /data/review
+    volumes:
+      - reviewdata:/data/review
+    ports:
+      - "${BIND_HOST:-127.0.0.1}:3006:3006"
+    healthcheck:
+      <<: *svc-health
+      test: ["CMD-SHELL", "node -e \"fetch('http://localhost:3006/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+
+  insight:
+    <<: *service
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args: { SERVICE: insight }
+    environment:
+      INSIGHT_PORT: "3007"
+      INSIGHT_DATABASE_URL: postgres://insight_user:insight_pass@postgres:5432/learna?schema=insight
+      RABBITMQ_URL: amqp://rabbitmq:5672
+      TASK_INTERNAL_URL: http://task:3002
+      REVIEW_INTERNAL_URL: http://review:3006
+      MISTAKE_INTERNAL_URL: http://mistake:3004
+    ports:
+      - "${BIND_HOST:-127.0.0.1}:3007:3007"
+    healthcheck:
+      <<: *svc-health
+      test: ["CMD-SHELL", "node -e \"fetch('http://localhost:3007/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+
+  tutor:
+    <<: *service
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args: { SERVICE: tutor }
+    environment:
+      TUTOR_PORT: "3008"
+      TUTOR_DATABASE_URL: postgres://tutor_user:tutor_pass@postgres:5432/learna?schema=tutor
+      RABBITMQ_URL: amqp://rabbitmq:5672
+      MISTAKE_INTERNAL_URL: http://mistake:3004
+      INSIGHT_INTERNAL_URL: http://insight:3007
+      TUTOR_STORAGE_DIR: /data/tutor
+    volumes:
+      - tutordata:/data/tutor
+    ports:
+      - "${BIND_HOST:-127.0.0.1}:3008:3008"
+    healthcheck:
+      <<: *svc-health
+      test: ["CMD-SHELL", "node -e \"fetch('http://localhost:3008/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+
+  # S13 文档转换容器：Word/扫描件 → PDF，material 服务经 OFFICE_URL 调用。
+  # 独立镜像的原因见 server/infra/office/Dockerfile（不胖其他九个服务）。
+  office:
+    restart: unless-stopped
+    build:
+      context: .
+      dockerfile: server/infra/office/Dockerfile
+    ports:
+      - "${BIND_HOST:-127.0.0.1}:3110:3110"
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://localhost:3110/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  material:
+    <<: *service
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args: { SERVICE: material }
+    environment:
+      MATERIAL_PORT: "3010"
+      MATERIAL_DATABASE_URL: postgres://material_user:material_pass@postgres:5432/learna?schema=material
+      RABBITMQ_URL: amqp://rabbitmq:5672
+      MATERIAL_STORAGE_DIR: /data/material
+      OFFICE_URL: http://office:3110
+    volumes:
+      - materialdata:/data/material
+    ports:
+      - "${BIND_HOST:-127.0.0.1}:3010:3010"
+    healthcheck:
+      <<: *svc-health
+      test: ["CMD-SHELL", "node -e \"fetch('http://localhost:3010/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+
+  notify:
+    <<: *service
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args: { SERVICE: notify }
+    environment:
+      NOTIFY_PORT: "3009"
+      NOTIFY_DATABASE_URL: postgres://notify_user:notify_pass@postgres:5432/learna?schema=notify
+      RABBITMQ_URL: amqp://rabbitmq:5672
+      ACCOUNT_URL: http://account:3001
+    ports:
+      - "${BIND_HOST:-127.0.0.1}:3009:3009"
+    healthcheck:
+      <<: *svc-health
+      test: ["CMD-SHELL", "node -e \"fetch('http://localhost:3009/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+
+  gateway:
+    <<: *service
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args: { SERVICE: gateway }
+    environment:
+      GATEWAY_PORT: "3000"
+      ACCOUNT_URL: http://account:3001
+      TASK_URL: http://task:3002
+      GRADING_URL: http://grading:3003
+      MISTAKE_URL: http://mistake:3004
+      REVIEW_URL: http://review:3006
+      INSIGHT_URL: http://insight:3007
+      TUTOR_URL: http://tutor:3008
+      NOTIFY_URL: http://notify:3009
+      MATERIAL_URL: http://material:3010
+    depends_on:
+      account: { condition: service_healthy }
+      task: { condition: service_healthy }
+      grading: { condition: service_healthy }
+      mistake: { condition: service_healthy }
+      review: { condition: service_healthy }
+      insight: { condition: service_healthy }
+      tutor: { condition: service_healthy }
+      notify: { condition: service_healthy }
+      material: { condition: service_healthy }
+    ports:
+      - "${BIND_HOST:-127.0.0.1}:3000:3000"
+
+  # S13 报表单页：vite preview 常驻，代理 material/task/tutor 的 internal 端点，
+  # INTERNAL_TOKEN 经 .env 注入。端口不随栈默认绑 127.0.0.1：看板就是给内网浏览器看的
+  # （拍板 2026-11-11 绑内网不暴露公网；家里路由器无端口转发即满足）。
+  report:
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    build:
+      context: .
+      dockerfile: apps/report/Dockerfile
+    environment:
+      MATERIAL_URL: http://material:3010
+      TASK_URL: http://task:3002
+      TUTOR_URL: http://tutor:3008
+    ports:
+      - "${REPORT_BIND_HOST:-0.0.0.0}:5175:5175"
+
+volumes:
+  pgdata:
+  gradingdata:
+  mistakedata:
+  reviewdata:
+  tutordata:
+  materialdata:

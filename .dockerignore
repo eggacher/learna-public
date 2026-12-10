@@ -1,0 +1,19 @@
+# 构建上下文瘦身 + 防止本机文件漏进镜像（compose 在运行时注入 .env，镜像里不需要任何密钥）
+.git
+.github
+.env
+.env.local
+node_modules
+**/node_modules
+**/dist
+**/dist-dev
+**/src/generated
+.data
+.data-gate
+.data-gate/**
+apps
+!apps/report
+docs
+*.md
+archify*
+.archify

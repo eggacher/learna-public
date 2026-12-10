@@ -1,0 +1,25 @@
+{
+  "name": "@server/bus",
+  "version": "0.1.0",
+  "private": true,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@learna/contracts": "workspace:*",
+    "@nestjs/common": "^11.0.0",
+    "@server/error-tracking": "workspace:^",
+    "@server/log": "workspace:*",
+    "@server/metrics": "workspace:*",
+    "amqplib": "^0.10.5",
+    "reflect-metadata": "^0.2.2",
+    "ulid": "^2.3.0"
+  },
+  "devDependencies": {
+    "@types/amqplib": "^0.10.5",
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.0"
+  }
+}

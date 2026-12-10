@@ -1,0 +1,39 @@
+# 仅用于 learna 项目：固定 S21 业务镜像并限制其 Docker json-file 日志。
+# 使用时始终搭配服务器原 docker-compose.yml；不要单独运行。
+x-learna-logging: &learna-logging
+  driver: json-file
+  options:
+    max-size: '50m'
+    max-file: '5'
+
+services:
+  gateway:
+    image: learna-s21-gateway:${S21_IMAGE_TAG:-b3c8fc3}
+    logging: *learna-logging
+  account:
+    image: learna-s21-account:${S21_IMAGE_TAG:-b3c8fc3}
+    logging: *learna-logging
+  task:
+    image: learna-s21-task:${S21_IMAGE_TAG:-b3c8fc3}
+    logging: *learna-logging
+  grading:
+    image: learna-s21-grading:${S21_IMAGE_TAG:-b3c8fc3}
+    logging: *learna-logging
+  mistake:
+    image: learna-s21-mistake:${S21_IMAGE_TAG:-b3c8fc3}
+    logging: *learna-logging
+  review:
+    image: learna-s21-review:${S21_IMAGE_TAG:-b3c8fc3}
+    logging: *learna-logging
+  insight:
+    image: learna-s21-insight:${S21_IMAGE_TAG:-b3c8fc3}
+    logging: *learna-logging
+  tutor:
+    image: learna-s21-tutor:${S21_IMAGE_TAG:-b3c8fc3}
+    logging: *learna-logging
+  notify:
+    image: learna-s21-notify:${S21_IMAGE_TAG:-b3c8fc3}
+    logging: *learna-logging
+  material:
+    image: learna-s21-material:${S21_IMAGE_TAG:-b3c8fc3}
+    logging: *learna-logging

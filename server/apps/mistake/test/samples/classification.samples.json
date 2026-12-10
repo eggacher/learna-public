@@ -1,0 +1,32 @@
+{
+  "_comment": "S5 B 小步的分类样例集：既验证「能归类」，也验证「该拒的拒」。push 新样例时同步 docs/research/S5-分类与去重样例集.md。expectedPath 为 null 表示骨架树里没有合适节点，必须返回 null 而不是硬挂一个。",
+  "samples": [
+    { "id": "m01", "subject": "MATH", "question": "12 × 8 = ▢", "expectedPath": "MATH/数与代数/整数运算/多位数的乘法", "why": "两位数乘一位数" },
+    { "id": "m02", "subject": "MATH", "question": "3. 24 × 5 = ▢", "expectedPath": "MATH/数与代数/整数运算/多位数的乘法", "why": "带题号仍应认出" },
+    { "id": "m03", "subject": "MATH", "question": "84 ÷ 21 = ▢", "expectedPath": "MATH/数与代数/整数运算/除数是两位数的除法", "why": "除数是两位数" },
+    { "id": "m04", "subject": "MATH", "question": "计算：3/8 + 2/8 = ▢", "expectedPath": "MATH/数与代数/分数/同分母分数加减法", "why": "同分母" },
+    { "id": "m05", "subject": "MATH", "question": "1/2 + 1/3 = ▢", "expectedPath": "MATH/数与代数/分数/异分母分数加减法", "why": "异分母" },
+    { "id": "m06", "subject": "MATH", "question": "3/4 × 8 = ▢", "expectedPath": "MATH/数与代数/分数/分数乘法", "why": "分数乘整数" },
+    { "id": "m07", "subject": "MATH", "question": "2.5 + 1.75 = ▢", "expectedPath": "MATH/数与代数/小数/小数加减法", "why": "小数加法" },
+    { "id": "m08", "subject": "MATH", "question": "把 0.75 化成百分数", "expectedPath": "MATH/数与代数/百分数/百分数与分数互化", "why": "小数与百分数互化" },
+    { "id": "m09", "subject": "MATH", "question": "(-3) + 5 - (-2) = ▢", "expectedPath": "MATH/数与代数/有理数/有理数加减法", "why": "初一有理数加减" },
+    { "id": "m10", "subject": "MATH", "question": "解方程：2x + 5 = 13", "expectedPath": "MATH/数与代数/一元一次方程/解一元一次方程", "why": "一元一次方程" },
+    { "id": "m11", "subject": "MATH", "question": "一个长方形长 8 厘米，宽 5 厘米，求它的周长。", "expectedPath": "MATH/图形与几何/平面图形/长方形与正方形的周长", "why": "长方形周长" },
+    { "id": "m12", "subject": "MATH", "question": "一个三角形的底是 6 厘米，高是 4 厘米，求面积。", "expectedPath": "MATH/图形与几何/平面图形/三角形面积", "why": "三角形面积" },
+    { "id": "m13", "subject": "MATH", "question": "半径为 3 厘米的圆，求它的面积。", "expectedPath": "MATH/图形与几何/平面图形/圆的周长与面积", "why": "圆面积" },
+    { "id": "m14", "subject": "MATH", "question": "甲、乙两人从相距 60 千米的两地同时出发相向而行，甲每小时 4 千米，乙每小时 6 千米，几小时相遇？", "expectedPath": "MATH/应用题/行程问题/相遇与追及", "why": "相遇问题" },
+    { "id": "m15", "subject": "MATH", "question": "一项工程甲单独做 10 天完成，乙单独做 15 天完成，两人合做几天完成？", "expectedPath": "MATH/应用题/工程问题/工作效率", "why": "工程问题" },
+    { "id": "m16", "subject": "MATH", "question": "已知一次函数图象过点 (0,2) 和 (1,5)，求它的解析式。", "expectedPath": "MATH/应用题/函数应用/一次函数建模", "why": "一次函数建模" },
+    { "id": "e01", "subject": "ENGLISH", "question": "He ___ (go) to school by bike every day.", "expectedPath": "ENGLISH/语法/时态/一般现在时", "why": "一般现在时三单" },
+    { "id": "e02", "subject": "ENGLISH", "question": "Look! The children ___ (play) football on the playground.", "expectedPath": "ENGLISH/语法/时态/现在进行时", "why": "现在进行时" },
+    { "id": "e03", "subject": "ENGLISH", "question": "I ___ (visit) the museum with my parents last Sunday.", "expectedPath": "ENGLISH/语法/时态/一般过去时", "why": "一般过去时" },
+    { "id": "e04", "subject": "ENGLISH", "question": "I have ___ (finish) my homework already.", "expectedPath": "ENGLISH/语法/时态/现在完成时", "why": "现在完成时" },
+    { "id": "e05", "subject": "ENGLISH", "question": "This is the book ___ I bought yesterday.", "expectedPath": "ENGLISH/语法/从句/定语从句", "why": "定语从句关系词" },
+    { "id": "e06", "subject": "ENGLISH", "question": "There ___ (be) some milk in the glass.", "expectedPath": "ENGLISH/语法/一致关系/主谓一致", "why": "there be 主谓一致" },
+    { "id": "e07", "subject": "ENGLISH", "question": "写出下列名词的复数形式：box → ___", "expectedPath": "ENGLISH/语法/词法/名词单复数", "why": "名词复数" },
+    { "id": "e08", "subject": "ENGLISH", "question": "Tom is ___ (tall) than his brother.", "expectedPath": "ENGLISH/语法/词法/形容词与副词比较级", "why": "比较级" },
+    { "id": "x01", "subject": "MATH", "question": "计算 ∫₀¹ x² dx 的值。", "expectedPath": null, "why": "超纲（微积分），骨架树无节点，必须拒" },
+    { "id": "x02", "subject": "ENGLISH", "question": "请把下面这段话翻译成法语。", "expectedPath": null, "why": "非本学科题型，必须拒" },
+    { "id": "x03", "subject": "MATH", "question": "zzz qqq", "expectedPath": null, "why": "乱码，必须拒" }
+  ]
+}

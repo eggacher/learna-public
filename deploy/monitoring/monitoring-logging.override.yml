@@ -1,0 +1,14 @@
+# 监控组件的 Docker 日志独立轮换；不修改 Docker 守护进程全局配置。
+x-monitoring-logging: &monitoring-logging
+  driver: json-file
+  options:
+    max-size: '50m'
+    max-file: '5'
+
+services:
+  prometheus:
+    logging: *monitoring-logging
+  grafana:
+    logging: *monitoring-logging
+  node-exporter:
+    logging: *monitoring-logging

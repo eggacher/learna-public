@@ -1,0 +1,196 @@
+diff --git a/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java b/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
+index 80c68034b193a47bedb56ca527352de9548e8ac6..52d3689dec9ad7529c65ab1eb3c2bd74882a46d0 100644
+--- a/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
++++ b/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
+@@ -67,6 +67,8 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+     protected boolean injectedJavaScriptBeforeContentLoadedForMainFrameOnly = true;
+ 
+     protected boolean messagingEnabled = false;
++    // 旧桥不提供 frame 身份，严格模式下必须拒绝整条旧桥。
++    protected volatile boolean messagingMainFrameOnly = false;
+     protected @Nullable
+     String messagingModuleName;
+     protected @Nullable
+@@ -253,7 +255,9 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+             this.bridgeListener = new WebViewCompat.WebMessageListener() {
+               @Override
+               public void onPostMessage(@NonNull WebView view, @NonNull WebMessageCompat message, @NonNull Uri sourceOrigin, boolean isMainFrame, @NonNull JavaScriptReplyProxy replyProxy) {
+-                RNCWebView.this.onMessage(message.getData(), sourceOrigin.toString());
++                if (!messagingMainFrameOnly || isMainFrame) {
++                  RNCWebView.this.onMessage(message.getData(), sourceOrigin.toString());
++                }
+               }
+             };
+             WebViewCompat.addWebMessageListener(
+@@ -264,7 +268,7 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+             );
+           }
+         } else {
+-          if (fallbackBridge == null) {
++          if (!messagingMainFrameOnly && fallbackBridge == null) {
+             fallbackBridge = new RNCWebViewBridge(webView);
+             addJavascriptInterface(fallbackBridge, JAVASCRIPT_INTERFACE);
+           }
+@@ -272,6 +276,22 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+         injectJavascriptObject();
+     }
+ 
++    public void setMessagingMainFrameOnly(boolean enabled) {
++        messagingMainFrameOnly = enabled;
++        if (enabled && fallbackBridge != null) {
++            removeJavascriptInterface(JAVASCRIPT_INTERFACE);
++            fallbackBridge = null;
++        } else if (!enabled && messagingEnabled && bridgeListener == null && fallbackBridge == null) {
++            createRNCWebViewBridge(this);
++        }
++    }
++
++    public void notifyIfSecureMessagingUnavailable() {
++        if (messagingEnabled && messagingMainFrameOnly && !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
++            onMessage("{\"type\":\"learna-native-bridge-unavailable\"}", getUrl());
++        }
++    }
++
+     private void injectJavascriptObject() {
+       if (getSettings().getJavaScriptEnabled()) {
+         String js = "(function(){\n" +
+@@ -444,9 +464,13 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+          */
+         @JavascriptInterface
+         public void postMessage(String message) {
+-            if (mWebView.getMessagingEnabled()) {
+-                // Post to main thread because `mWebView.getUrl()` requires to be executed on main.
+-                mWebView.post(() -> mWebView.onMessage(message, mWebView.getUrl()));
++            if (mWebView.getMessagingEnabled() && !mWebView.messagingMainFrameOnly) {
++                // 排队后再次检查，防止切换严格模式前的旧桥消息迟到。
++                mWebView.post(() -> {
++                    if (!mWebView.messagingMainFrameOnly) {
++                        mWebView.onMessage(message, mWebView.getUrl());
++                    }
++                });
+             } else {
+                 FLog.w(TAG, "ReactNativeWebView.postMessage method was called but messaging is disabled. Pass an onMessage handler to the WebView.");
+             }
+diff --git a/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewClient.java b/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewClient.java
+index 209b85525f0ceadae168b7575de00eafe4dba1d0..076e83383c82c8ddc5f6bd7923376069ac507de3 100644
+--- a/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewClient.java
++++ b/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewClient.java
+@@ -58,6 +58,7 @@ public class RNCWebViewClient extends WebViewClient {
+             RNCWebView reactWebView = (RNCWebView) webView;
+ 
+             reactWebView.callInjectedJavaScript();
++            reactWebView.notifyIfSecureMessagingUnavailable();
+ 
+             emitFinishEvent(webView, url);
+         }
+diff --git a/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt b/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt
+index f83033b3597a425da159555233bacce250ccfce0..fc0943c87d4d909dd853e05a57f8e9bf534035f4 100644
+--- a/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt
++++ b/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt
+@@ -532,6 +532,10 @@ class RNCWebViewManagerImpl(private val newArch: Boolean = false) {
+         view.setMessagingEnabled(value)
+     }
+ 
++    fun setMessagingMainFrameOnly(viewWrapper: RNCWebViewWrapper, value: Boolean) {
++        viewWrapper.webView.setMessagingMainFrameOnly(value)
++    }
++
+     fun setMediaPlaybackRequiresUserAction(viewWrapper: RNCWebViewWrapper, value: Boolean) {
+         val view = viewWrapper.webView
+         view.settings.mediaPlaybackRequiresUserGesture = value
+diff --git a/android/src/newarch/com/reactnativecommunity/webview/RNCWebViewManager.java b/android/src/newarch/com/reactnativecommunity/webview/RNCWebViewManager.java
+index fa8efb88e2b7c09afbfe473363cdb29af964563c..8fca73ab30e46e9c5c65d01f399cb119c481f10d 100644
+--- a/android/src/newarch/com/reactnativecommunity/webview/RNCWebViewManager.java
++++ b/android/src/newarch/com/reactnativecommunity/webview/RNCWebViewManager.java
+@@ -236,6 +236,12 @@ public class RNCWebViewManager extends ViewGroupManager<RNCWebViewWrapper>
+         mRNCWebViewManagerImpl.setMessagingEnabled(view, value);
+     }
+ 
++    @Override
++    @ReactProp(name = "messagingMainFrameOnly")
++    public void setMessagingMainFrameOnly(RNCWebViewWrapper view, boolean value) {
++        mRNCWebViewManagerImpl.setMessagingMainFrameOnly(view, value);
++    }
++
+     @Override
+     @ReactProp(name = "messagingModuleName")
+     public void setMessagingModuleName(RNCWebViewWrapper view, @Nullable String value) {
+diff --git a/android/src/oldarch/com/reactnativecommunity/webview/RNCWebViewManager.java b/android/src/oldarch/com/reactnativecommunity/webview/RNCWebViewManager.java
+index 974337f41ce01a5102eeafa6e54fbb3b949c48d7..1f1f126fede9c6a2e965a297b2887a281e086052 100644
+--- a/android/src/oldarch/com/reactnativecommunity/webview/RNCWebViewManager.java
++++ b/android/src/oldarch/com/reactnativecommunity/webview/RNCWebViewManager.java
+@@ -179,6 +179,11 @@ public class RNCWebViewManager extends ViewGroupManager<RNCWebViewWrapper> {
+         mRNCWebViewManagerImpl.setMediaPlaybackRequiresUserAction(view, value);
+     }
+ 
++    @ReactProp(name = "messagingMainFrameOnly")
++    public void setMessagingMainFrameOnly(RNCWebViewWrapper view, boolean value) {
++        mRNCWebViewManagerImpl.setMessagingMainFrameOnly(view, value);
++    }
++
+     @ReactProp(name = "messagingEnabled")
+     public void setMessagingEnabled(RNCWebViewWrapper view, boolean value) {
+         mRNCWebViewManagerImpl.setMessagingEnabled(view, value);
+diff --git a/apple/RNCWebView.mm b/apple/RNCWebView.mm
+index 2be787788bbfdfefe8e327f3aac3c86bf300874d..d8f811e3f74742d545f1e26810b69f326f2516b2 100644
+--- a/apple/RNCWebView.mm
++++ b/apple/RNCWebView.mm
+@@ -315,6 +315,7 @@ - (void)updateProps:(Props::Shared const &)props oldProps:(Props::Shared const &
+     REMAP_WEBVIEW_PROP(allowsLinkPreview)
+     REMAP_WEBVIEW_STRING_PROP(allowingReadAccessToURL)
+     REMAP_WEBVIEW_PROP(messagingEnabled)
++    REMAP_WEBVIEW_PROP(messagingMainFrameOnly)
+     #if !TARGET_OS_OSX
+     REMAP_WEBVIEW_PROP(fraudulentWebsiteWarningEnabled)
+     #endif // !TARGET_OS_OSX
+diff --git a/apple/RNCWebViewImpl.h b/apple/RNCWebViewImpl.h
+index 1f637c1d761c867ac5b63c1e16de866798944fc8..811334beb972b3a9cf0631001590c88b3c755013 100644
+--- a/apple/RNCWebViewImpl.h
++++ b/apple/RNCWebViewImpl.h
+@@ -69,6 +69,7 @@ shouldStartLoadForRequest:(NSMutableDictionary<NSString *, id> *)request
+ @property (nonatomic, weak) id<RNCWebViewDelegate> _Nullable delegate;
+ @property (nonatomic, copy) NSDictionary * _Nullable source;
+ @property (nonatomic, assign) BOOL messagingEnabled;
++@property (nonatomic, assign) BOOL messagingMainFrameOnly;
+ @property (nonatomic, copy) NSString * _Nullable injectedJavaScript;
+ @property (nonatomic, copy) NSString * _Nullable injectedJavaScriptBeforeContentLoaded;
+ @property (nonatomic, assign) BOOL injectedJavaScriptForMainFrameOnly;
+diff --git a/apple/RNCWebViewImpl.m b/apple/RNCWebViewImpl.m
+index 38904266dc37b006274104f4680778ffbfece369..300d5b7a2b28df07abacdb1e96b8f083cdf3a6b0 100644
+--- a/apple/RNCWebViewImpl.m
++++ b/apple/RNCWebViewImpl.m
+@@ -796,6 +796,10 @@ - (void)userContentController:(WKUserContentController *)userContentController
+       _onLoadingFinish(event);
+     }
+   } else if ([message.name isEqualToString:MessageHandlerName]) {
++    // 子页面即使直接调用系统 handler，也不能冒充可信外壳。
++    if (_messagingMainFrameOnly && !message.frameInfo.isMainFrame) {
++      return;
++    }
+     if (_onMessage) {
+       NSMutableDictionary<NSString *, id> *event = [self baseEvent];
+       [event addEntriesFromDictionary: @{@"data": message.body}];
+diff --git a/apple/RNCWebViewManager.mm b/apple/RNCWebViewManager.mm
+index a510ffd9ce9d2d78df46803ca9966ea38c49d27c..7b2f65bc25c9f6f4778429b2e2065b12abc35c59 100644
+--- a/apple/RNCWebViewManager.mm
++++ b/apple/RNCWebViewManager.mm
+@@ -112,6 +112,7 @@ - (RNCView *)view
+  * Expose methods to enable messaging the webview.
+  */
+ RCT_EXPORT_VIEW_PROPERTY(messagingEnabled, BOOL)
++RCT_EXPORT_VIEW_PROPERTY(messagingMainFrameOnly, BOOL)
+ RCT_EXPORT_VIEW_PROPERTY(onMessage, RCTDirectEventBlock)
+ RCT_EXPORT_VIEW_PROPERTY(onScroll, RCTDirectEventBlock)
+ RCT_EXPORT_VIEW_PROPERTY(enableApplePay, BOOL)
+diff --git a/src/RNCWebViewNativeComponent.ts b/src/RNCWebViewNativeComponent.ts
+index ca3af151a378c516266ae965a44898920e831172..b09b5d9db6959e3ef67c821e97fcb655036d71de 100644
+--- a/src/RNCWebViewNativeComponent.ts
++++ b/src/RNCWebViewNativeComponent.ts
+@@ -245,6 +245,7 @@ export interface NativeProps extends ViewProps {
+   webviewDebuggingEnabled?: boolean;
+   mediaPlaybackRequiresUserAction?: WithDefault<boolean, true>;
+   messagingEnabled: boolean;
++  messagingMainFrameOnly?: WithDefault<boolean, false>;
+   onLoadingError: DirectEventHandler<WebViewErrorEvent>;
+   onLoadingSubResourceError: DirectEventHandler<WebViewErrorEvent>;
+   onLoadingFinish: DirectEventHandler<WebViewNavigationEvent>;
