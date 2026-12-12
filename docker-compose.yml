@@ -19,6 +19,13 @@ x-service: &service
     postgres: { condition: service_healthy }
     rabbitmq: { condition: service_healthy }
 
+# 构建期镜像源：默认走官方源；产线服务器到 npm/prisma CDN 很慢时，可用 .env 里的
+# NPM_REGISTRY / COREPACK_NPM_REGISTRY / PRISMA_ENGINES_MIRROR 指向国内镜像，不用改仓库。
+x-build-args: &build-args
+  NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmjs.org}
+  COREPACK_NPM_REGISTRY: ${COREPACK_NPM_REGISTRY:-https://registry.npmjs.org}
+  PRISMA_ENGINES_MIRROR: ${PRISMA_ENGINES_MIRROR:-https://binaries.prisma.sh}
+
 services:
   postgres:
     # pgvector 镜像用于错题本语义检索（D2 选型）；它是 postgres:17 的 Debian 构建，
@@ -57,7 +64,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-      args: { SERVICE: account }
+      args:
+        <<: *build-args
+        SERVICE: account
     environment:
       ACCOUNT_PORT: "3001"
       ACCOUNT_DATABASE_URL: postgres://account_user:account_pass@postgres:5432/learna?schema=account
@@ -75,7 +84,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-      args: { SERVICE: task }
+      args:
+        <<: *build-args
+        SERVICE: task
     environment:
       TASK_PORT: "3002"
       TASK_DATABASE_URL: postgres://task_user:task_pass@postgres:5432/learna?schema=task
@@ -91,7 +102,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-      args: { SERVICE: grading }
+      args:
+        <<: *build-args
+        SERVICE: grading
     environment:
       GRADING_PORT: "3003"
       GRADING_DATABASE_URL: postgres://grading_user:grading_pass@postgres:5432/learna?schema=grading
@@ -117,7 +130,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-      args: { SERVICE: mistake }
+      args:
+        <<: *build-args
+        SERVICE: mistake
     environment:
       MISTAKE_PORT: "3004"
       MISTAKE_DATABASE_URL: postgres://mistake_user:mistake_pass@postgres:5432/learna?schema=mistake
@@ -137,7 +152,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-      args: { SERVICE: review }
+      args:
+        <<: *build-args
+        SERVICE: review
     environment:
       REVIEW_PORT: "3006"
       MISTAKE_INTERNAL_URL: http://mistake:3004
@@ -158,7 +175,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-      args: { SERVICE: insight }
+      args:
+        <<: *build-args
+        SERVICE: insight
     environment:
       INSIGHT_PORT: "3007"
       INSIGHT_DATABASE_URL: postgres://insight_user:insight_pass@postgres:5432/learna?schema=insight
@@ -177,7 +196,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-      args: { SERVICE: tutor }
+      args:
+        <<: *build-args
+        SERVICE: tutor
     environment:
       TUTOR_PORT: "3008"
       TUTOR_DATABASE_URL: postgres://tutor_user:tutor_pass@postgres:5432/learna?schema=tutor
@@ -213,7 +234,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-      args: { SERVICE: material }
+      args:
+        <<: *build-args
+        SERVICE: material
     environment:
       MATERIAL_PORT: "3010"
       MATERIAL_DATABASE_URL: postgres://material_user:material_pass@postgres:5432/learna?schema=material
@@ -233,7 +256,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-      args: { SERVICE: notify }
+      args:
+        <<: *build-args
+        SERVICE: notify
     environment:
       NOTIFY_PORT: "3009"
       NOTIFY_DATABASE_URL: postgres://notify_user:notify_pass@postgres:5432/learna?schema=notify
@@ -250,7 +275,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-      args: { SERVICE: gateway }
+      args:
+        <<: *build-args
+        SERVICE: gateway
     environment:
       GATEWAY_PORT: "3000"
       ACCOUNT_URL: http://account:3001

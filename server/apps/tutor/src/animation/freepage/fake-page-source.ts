@@ -1,0 +1,61 @@
+/**
+ * 替身道的梯形面积页面（S23 步 3）：内联 SVG 分三幕，learnaStages/learnaGo 齐全，零外链，静态检查能过。
+ * 页面和它的讲解词放在一起——门禁栈靠它跑通「自由页道 → 产物仓 → 出卡」，逐幕实跑的替身也按这份讲解词回数据。
+ */
+export const FAKE_CAPTIONS = [
+  '两个一模一样的梯形，把其中一个翻个面，拼在一起。',
+  '拼成了平行四边形，底是上底加下底，14 厘米；高还是 12 厘米。',
+  '平行四边形的面积是底乘高，两个梯形拼成的，所以一个梯形就是 14 乘 12 除以 2，等于 84 平方厘米。',
+]
+
+export function fakePageSource(): string {
+  return [
+    '<!doctype html>',
+    '<html lang="zh-CN">',
+    '<head>',
+    '<meta charset="utf-8">',
+    '<title>梯形面积公式的由来</title>',
+    '<style>body{margin:0;font-family:sans-serif;background:#fafafc}.wrap{padding:12px}.caption{min-height:2.5em;font-size:15px}</style>',
+    '</head>',
+    '<body>',
+    '<div class="wrap">',
+    '<svg id="scene" viewBox="0 0 600 360" role="img" aria-label="梯形拼成平行四边形">',
+    '<g id="fig"></g>',
+    '</svg>',
+    '<p class="caption" id="caption"></p>',
+    '<div>',
+    '<button id="prev" type="button">上一步</button>',
+    '<button id="next" type="button">下一步</button>',
+    '<button id="auto" type="button">自动讲解</button>',
+    '</div>',
+    '</div>',
+    '<script>',
+    'var captions = [',
+    ...FAKE_CAPTIONS.map((caption) => `  ${JSON.stringify(caption)},`),
+    '];',
+    'function draw(stage) {',
+    '  var fig = document.getElementById("fig");',
+    '  var fill = ["#bcd4ec", "#9fc1e4", "#7fb3ff"][stage] || "#7fb3ff";',
+    '  var parts = "";',
+    '  if (stage === 0) {',
+    '    parts = \'<polygon points="150,260 250,140 350,140 450,260" fill="\' + fill + \'" stroke="#345" />\';',
+    '  } else if (stage === 1) {',
+    '    parts = \'<polygon points="150,260 250,140 350,140 450,260" fill="#bcd4ec" stroke="#345" />\';',
+    '    parts += \'<polygon points="450,260 350,140 550,140 650,260" fill="\' + fill + \'" stroke="#345" />\';',
+    '    parts += \'<text x="330" y="300" font-size="20">底 = 4 + 10 = 14 厘米</text>\';',
+    '  } else {',
+    '    parts = \'<polygon points="150,260 250,140 350,140 450,260" fill="#bcd4ec" stroke="#345" />\';',
+    '    parts += \'<polygon points="450,260 350,140 550,140 650,260" fill="#bcd4ec" stroke="#345" />\';',
+    '    parts += \'<text x="300" y="80" font-size="22">14 × 12 ÷ 2 = 84 平方厘米</text>\';',
+    '  }',
+    '  fig.innerHTML = parts;',
+    '  document.getElementById("caption").textContent = captions[stage];',
+    '}',
+    'window.learnaStages = function () { return captions.length; };',
+    'window.learnaGo = function (i) { draw(i); return captions[i]; };',
+    'draw(0);',
+    '</script>',
+    '</body>',
+    '</html>',
+  ].join('\n')
+}

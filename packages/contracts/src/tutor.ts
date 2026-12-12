@@ -154,7 +154,7 @@ export interface DictationWordCard {
 export interface TutorAnimationCard {
   /** 卡片标题，如「鸡兔同笼 · 动画讲解」 */
   title: string
-  /** 场景模型 ID：模板快道为固定 ID（chicken-rabbit / general-horse），自动生成统一 'auto' */
+  /** 动画产物的模型标识：S34 起只有 'free-page'；历史消息可能带旧场景产物的 'auto' 或模板 ID。 */
   model: string
   /**
    * 渲染产物（单文件 HTML）的短时效签名地址（10 分钟，同 imageUrl 先例）：
@@ -165,19 +165,31 @@ export interface TutorAnimationCard {
   stageCount: number
 }
 
-/** 动画制作到哪一步（S18 拍板 #17）：只报系统正在做的事，不是模型的思考过程。 */
-export type TutorAnimationPhase = 'READING' | 'PLANNING' | 'ACTING' | 'RETRYING'
+/**
+ * 动画制作走到了哪一步（S34 拍板）：解题、写页面、跑页面、核对结论。
+ * 每一步都要让孩子看见「在做 / 做完了 / 没通过」，失败时指出是哪一步。
+ */
+export type TutorAnimationStepKey = 'SOLVE' | 'WRITE' | 'RENDER' | 'CHECK'
+
+export type TutorAnimationStepStatus = 'RUNNING' | 'DONE' | 'FAILED'
 
 /**
- * 动画制作进度（S18 拍板 #17）：只有阶段码和个数，结构上放不下模型原话和计算结果——
- * 文案由前端按阶段拼。孩子不会在动画出来前看到答案，也不会看到一份随后被推翻的计划。
+ * 一步的状态（S34）：只带步骤码、状态和个数，结构上放不下模型原话、计划与计算结果——
+ * 孩子不会在动画出来前看到答案，也不会看到一份随后可能被推翻的计划。
+ */
+export interface TutorAnimationStep {
+  key: TutorAnimationStepKey
+  status: TutorAnimationStepStatus
+  /** 已验证过的结果个数或幕数这类计数；刻意不含答案数值 */
+  count?: number
+}
+
+/**
+ * 动画制作进度（S34）：步骤按发生顺序追加，最后一项就是当前那一步。
+ * 失败时最后一项是 FAILED，前端据此指出是哪一步没通过。
  */
 export interface TutorAnimationProgress {
-  phase: TutorAnimationPhase
-  /** ACTING：算核已经收下的动作是第几个（从 1 起；从头再来后重新数） */
-  step?: number
-  /** PLANNING：校验过的拟剪刀数；读题没读出刀数就不带 */
-  plannedCuts?: number
+  steps: TutorAnimationStep[]
 }
 
 /**
@@ -189,6 +201,10 @@ export type TutorAnimationFailReason =
   | 'NOT_SUPPORTED'
   /** 多轮对话里没弄清楚要看的是哪道题 */
   | 'PROBLEM_UNCLEAR'
+  /** 解题说这道题算不出结果（条件不足、没有可复算的数值答案）——是题目本身的问题 */
+  | 'UNSOLVABLE'
+  /** 解出了答案，但程序核对不过，重解一次仍不过——是我没算对，不是题的问题 */
+  | 'SOLVE_MISMATCH'
   /** 试了有限次仍没做成（步数、刀法或校验没过） */
   | 'ATTEMPTS_EXHAUSTED'
   /** 模型没响应或生成过程出错，稍后再试还有机会 */
@@ -237,6 +253,8 @@ export interface TutorMessageView {
   animationProgress?: TutorAnimationProgress
   /** 动画没做成的原因分类（拍板 #17）：仅 UNAVAILABLE 时带。 */
   animationFailReason?: TutorAnimationFailReason
+  /** 能直接给孩子看的失败原因（S34）：目前只有「模型说这道题算不了」时带，其余失败用分类文案。 */
+  animationFailDetail?: string
   /** 可朗读标记（拍板 #6/#13）：前端据此出朗读按钮，朗读文本由前端剥公式得到 */
   speakable?: boolean
   /** 本题回应意图；历史脏数据可能没有，缺省时前端按「可求完整解法」处理 */

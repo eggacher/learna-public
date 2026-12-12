@@ -54,8 +54,16 @@ const SYSTEM = [
   '',
   FORMAT_CONTRACT,
   '',
-  '输出严格 JSON：{"text": string, "fullSolution": string|null}。',
+  '输出严格 JSON：{"text": string, "fullSolution": string|null, "problemText": string|null}。',
   'text 是给孩子的正文（Markdown 源文）；fullSolution 只在要求完整解法时填，其余为 null。',
+  '',
+  '四、题面（problemText：只在提示词要求时填，其余一律 null）',
+  '- 写出本轮所讲的那道题的原文。不解题、不改写、不补条件、不把几轮拼成一道题。',
+  '- 本轮带题图：把图里的题目逐字转写，题干、已知条件与问题都要；公式按原样写成文本；题号、「第几题」这类标号不用写。',
+  '- 题目在本轮孩子的话里：从本轮原话里逐字摘出题目本身，不带「用动画讲讲」这类请求词。',
+  '- 题目在之前某一轮：从最近对话里那一轮逐字摘录；那一轮标了「这一轮讲的题」就照抄它。',
+  '- 摘录和转写都是照抄：原文里的错别字、口语、标点都保持原样，不要替孩子改字或润色。',
+  '- 纯概念提问、闲聊，或最近对话里找不到所指的题：null。不要自己编一道题。',
 ].join('\n')
 
 export function createLlmGenerator(): GeneratorPort {
@@ -118,6 +126,8 @@ export function createLlmGenerator(): GeneratorPort {
         text: parsed.text,
         // 先引导后解法：非 stillStuck 轮次即便模型给了完整解法也丢掉（拍板 #2）
         ...(input.message.stillStuck && parsed.fullSolution ? { fullSolution: parsed.fullSolution } : {}),
+        // 题面只在提示词要求了才带回：没要求时模型即使填了也不用（避免每轮都多存一份）。
+        ...(input.problemTextWanted ? { problemText: parsed.problemText } : {}),
         ...(input.webLookup
           ? {
             webSearch: webSearchFailed
@@ -172,6 +182,13 @@ function buildPrompt(input: TutorGeneratorInput): string {
     blocks.push('注意：孩子发来了一张题图，但这次没能读取图片内容。请如实告诉孩子图没读出来，请他把题目的关键条件打出来，不要瞎猜题目内容。')
   }
   blocks.push(`本轮判定意图：${input.intent}；情绪分档：${input.emotionLevel}（分档结果不要直接说给孩子听）。`)
+  if (input.problemTextWanted) {
+    blocks.push(
+      input.message.hasImage
+        ? '本轮请把 problemText 填成题图里那道题的逐字转写（图看不清就如实请孩子补条件，problemText 仍按能看清的部分写）。'
+        : '本轮请把 problemText 填成本轮所讲的那道题的原文：题目在本轮原话里就从中摘出题目本身；在之前某一轮就从最近对话里那一轮逐字摘录；找不到具体题目时为 null。',
+    )
+  }
 
   if (input.retrieval) {
     blocks.push(retrievalBlock(input))
@@ -195,9 +212,23 @@ function buildPrompt(input: TutorGeneratorInput): string {
  * 孩子这一轮在提示词里的原话。要完整解法有两种来源（S18 拍板 #15）：按钮固定载荷没有正文，渲染成占位；
  * 孩子明确要求用动画讲时带正文——原话就是题面，必须原样给模型，并注明等同「看完整解法」。
  */
-function childTurnText(message: { text: string; stillStuck: boolean }, animationNote: string): string {
-  if (!message.stillStuck) return message.text
-  return message.text.trim() ? `${message.text}${animationNote}` : '（点了「还是不会，看完整解法」）'
+function childTurnText(
+  message: { text: string; stillStuck: boolean; problemText?: string | null; hasImage?: boolean },
+  animationNote: string,
+): string {
+  // 带题面的轮次（拍图题的转写、指回之前某道题）把题跟着这一轮写出来：模型不用回头猜「还是不会」指的是哪道题。
+  const problem = message.problemText?.trim() ?? ''
+  const problemNote = problem ? `（这一轮讲的题：${problem}）` : ''
+  if (!message.stillStuck) {
+    if (message.text.trim()) {
+      return `${message.text}${problemNote}`
+    }
+    // 拍了图但没转写出来：只说有图，不假装知道图里的内容。
+    return message.hasImage ? `（发来一张题图）${problemNote}` : message.text
+  }
+  return message.text.trim()
+    ? `${message.text}${animationNote}${problemNote}`
+    : `（点了「还是不会，看完整解法」）${problemNote}`
 }
 
 function retrievalBlock(input: TutorGeneratorInput): string {
@@ -314,17 +345,19 @@ function toChatImages(image: { mimeType: string; base64: string } | null): ChatI
 }
 
 /** 输出解析：不是 JSON 就整段当正文（模型偶尔直接给 Markdown），空内容视为失败。 */
-function parseOutput(raw: string): { text: string; fullSolution: string | null } {
+function parseOutput(raw: string): { text: string; fullSolution: string | null; problemText: string | null } {
   const withoutFence = raw.replace(/^```(?:json)?\s*/i, '').replace(/```$/, '').trim()
   try {
     const parsed: unknown = JSON.parse(withoutFence)
     if (parsed && typeof parsed === 'object') {
       const text = (parsed as { text?: unknown }).text
       const fullSolution = (parsed as { fullSolution?: unknown }).fullSolution
+      const problemText = (parsed as { problemText?: unknown }).problemText
       if (typeof text === 'string' && text.trim()) {
         return {
           text: text.trim(),
           fullSolution: typeof fullSolution === 'string' && fullSolution.trim() ? fullSolution.trim() : null,
+          problemText: typeof problemText === 'string' && problemText.trim() ? problemText.trim() : null,
         }
       }
     }
@@ -335,5 +368,5 @@ function parseOutput(raw: string): { text: string; fullSolution: string | null }
   if (withoutFence.startsWith('{') || withoutFence.startsWith('[')) {
     throw new Error('TUTOR_GENERATOR_INVALID_JSON')
   }
-  return { text: withoutFence, fullSolution: null }
+  return { text: withoutFence, fullSolution: null, problemText: null }
 }

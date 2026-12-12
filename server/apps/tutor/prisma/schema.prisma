@@ -88,6 +88,10 @@ model ChatMessage {
   /// 「还是不会，看完整解法」按钮的固定载荷（拍板 #2）
   stillStuck Boolean @default(false)
 
+  /// 这一轮讲的题（S35）：拍图题的转写，或指回之前某道题时的逐字摘录；仅孩子消息，没有题面为空。
+  /// 动画取题面优先用它，历史窗口也带上它，后面几轮才「看得见」之前图片里的题。
+  problemText String?
+
   /// 孩子消息的情绪分档（NONE/MILD/SEVERE/INAPPROPRIATE），只落服务端
   emotionLevel String @default("NONE")
   /// 意图分档（五类，拍板 #15），只落服务端供评测与排障
@@ -106,10 +110,14 @@ model ChatMessage {
   animationRef String?
   /// 本条解法的动画生成状态；空值表示未尝试或历史消息。
   animationState String?
-  /// 动画制作进度（S18 拍板 #17）：{ phase, step?, plannedCuts? }，只有阶段码和个数；动画结束后清空
+  /// 动画制作进度（S18 拍板 #17，S34 改成步骤列表）：{ steps: [{ key, status, count? }] }，只有步骤码和个数，
+  /// 不含答案数值；出卡后清空，没做成时保留下来，孩子能看到是哪一步没通过
   animationProgress Json?
-  /// 动画没做成的原因分类（S18 拍板 #17）：NOT_SUPPORTED / PROBLEM_UNCLEAR / ATTEMPTS_EXHAUSTED / UNAVAILABLE
+  /// 动画没做成的原因分类（S18 拍板 #17，S34 增补）：NOT_SUPPORTED / PROBLEM_UNCLEAR / UNSOLVABLE / SOLVE_MISMATCH /
+  /// ATTEMPTS_EXHAUSTED / UNAVAILABLE
   animationFailReason String?
+  /// 失败原因里能直接给孩子看的那一句（S34）：只存模型说「这道题算不了」的原因，其余失败用固定文案
+  animationFailDetail String?
   /// 可朗读标记（拍板 #6/#13）
   speakable    Boolean?
 

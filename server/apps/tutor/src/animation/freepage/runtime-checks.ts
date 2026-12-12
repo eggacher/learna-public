@@ -8,6 +8,12 @@
 import { captionContainsValue } from './caption-check'
 import { MAX_STAGES, MIN_STAGES, type FreePageAnswer } from './static-checks'
 
+/**
+ * 浏览器实跑一页的端口：真实实现走 playwright-core（步 4），起不了浏览器要抛错（判不过）；
+ * 单测与替身给脚本化 runner。
+ */
+export type FreePageRunner = (html: string) => Promise<FreePageRuntime>
+
 /** 浏览器里实跑一页得到的原始数据（gen-check.mjs runtimeChecks 的返回形状）。 */
 export interface FreePageRuntime {
   /** 页面运行报错（pageerror + console.error），截短到 200 字。 */
@@ -34,10 +40,15 @@ export interface FreePageStageView {
   outOfBounds?: string[]
 }
 
-/** 翻幕检查的综合判定：ok 为 false 时 errors 里是交给模型去改的具体问题。 */
+/**
+ * 翻幕检查的综合判定：ok 为 false 时 errors 里是交给模型去改的具体问题。
+ * conclusionErrors 是其中「结论没讲给孩子听」的那几条（S34 步骤表用）：它们说明的是结论没说清，
+ * 不是页面跑不起来——页面跑得起来但没说出答案，该算「核对结论」没通过，而不是「跑页面」没通过。
+ */
 export interface CombinedRuntimeCheck {
   ok: boolean
   errors: string[]
+  conclusionErrors: string[]
 }
 
 function factEntries(list: unknown): Record<string, unknown>[] {
@@ -55,6 +66,7 @@ export function injectFacts(html: string, facts: unknown): string {
 
 export function combineChecks(answer: FreePageAnswer, runtime: FreePageRuntime): CombinedRuntimeCheck {
   const errors: string[] = []
+  const conclusionErrors: string[] = []
   const stages = runtime.stages ?? []
   if (runtime.pageErrors.length > 0) {
     errors.push(`页面运行出错：${runtime.pageErrors.slice(0, 3).join('；')}`)
@@ -77,7 +89,13 @@ export function combineChecks(answer: FreePageAnswer, runtime: FreePageRuntime):
       errors.push(`${name}：learnaGo 返回的讲解词是空的`)
     }
     if (stage.shapes === 0) {
-      errors.push(`${name}：画面上是空白的，没有看到任何图形`)
+      // 只有文字/emoji 的幕也算「没画出来」：检查只认几何图形。分开说，模型才知道该改什么
+      // ——此前统一说「画面上是空白的」，模型以为自己画了 emoji 阵列，照原样再写一遍也过不了。
+      errors.push(
+        stage.texts.length > 0
+          ? `${name}：只有文字和 emoji，没有画出任何图形；文字和 emoji 只能做标注，不能代替图形。请用 rect、circle、path、line 这类 SVG 图形把这一幕讲到的对象画出来`
+          : `${name}：画面上是空白的，没有看到任何图形`,
+      )
     } else if (stage.paintedRatio < 0.005) {
       errors.push(`${name}：画的东西太小，几乎看不见`)
     }
@@ -91,7 +109,9 @@ export function combineChecks(answer: FreePageAnswer, runtime: FreePageRuntime):
   const captions = stages.map((stage) => stage.caption)
   for (const result of factEntries(answer.facts?.results)) {
     if (result.value !== undefined && !captionContainsValue(captions, String(result.value))) {
-      errors.push(`facts.results 里的「${String(result.label ?? '')}」${String(result.value)} 没有明确出现在任何一幕的讲解词里：请直接说出该值；分数可写 4/6 或 6分之4`)
+      const error = `facts.results 里的「${String(result.label ?? '')}」${String(result.value)} 没有明确出现在任何一幕的讲解词里：请直接说出该值；分数可写 4/6 或 6分之4`
+      conclusionErrors.push(error)
+      errors.push(error)
     }
   }
   let pageFacts: unknown = null
@@ -105,5 +125,5 @@ export function combineChecks(answer: FreePageAnswer, runtime: FreePageRuntime):
   } else if (JSON.stringify(pageFacts) !== JSON.stringify(answer.facts)) {
     errors.push('页面里 learna-facts 的内容与 JSON 里的 facts 不一样，两边必须完全相同')
   }
-  return { ok: errors.length === 0, errors }
+  return { ok: errors.length === 0, errors, conclusionErrors }
 }

@@ -140,13 +140,11 @@ fi
 declare -x REVIEW_GENERATOR=fake REVIEW_JUDGE=fake MISTAKE_CLASSIFIER=fake
 # 存储必须钉死 local：否则根 .env 切到 oss 时门禁 grading 会打真桶（日常栈/门禁栈零共享）
 declare -x GRADING_STORAGE_PROVIDER=local GRADING_OSS_READ_ENABLED=false
-declare -x TUTOR_PIPELINE=fake TUTOR_ANIMATION_PROVIDER=fake ASR_PROVIDER=fake GRADING_PROVIDER=fake
-# 通用道在门禁栈里开着（没给模型名，走受控替身），集成测试才能走到「通用道 → 产物仓 → 出卡」这条链
-declare -x TUTOR_GENERAL_ANIMATION=pieces,wedges
+declare -x TUTOR_PIPELINE=fake ASR_PROVIDER=fake GRADING_PROVIDER=fake
 # 日常 .env 里的真实模型名会把门禁变成真调用（400/烧钱），这里显式清空，钉死受控替身
-declare -x TUTOR_GENERAL_MODEL= TUTOR_ANIMATION_MODEL= TUTOR_FREE_PAGE_MODEL=
-# 自由页道（S23）门禁档：allowlist + 名单通配 *（childId 随机不可预知），不设模型走受控替身——
-# 兜底梯放弃的题由替身自由页道出卡，出卡链路在门禁里跑得到，全程不联网。
+declare -x TUTOR_FREE_PAGE_MODEL=
+# 讲解动画只剩自由页一道（S34）：门禁档 allowlist + 名单通配 *（childId 随机不可预知），
+# 不设模型走受控替身——出卡链路在门禁里跑得到，全程不联网。
 # 替身失败旋钮：题面（抽取后的 topic）含这个关键词的题由替身直接放弃，造「自由页道也做不成」的端到端场景
 declare -x TUTOR_FREE_PAGE_ANIMATION=allowlist
 declare -x TUTOR_FREE_PAGE_ALLOWLIST='*'

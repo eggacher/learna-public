@@ -14,7 +14,7 @@ import type { MaterialSearchClient } from '../src/tutor/clients/material-search.
 import type { MistakeSearchClient } from '../src/tutor/clients/mistake-search.client'
 import type { PhotoDictationPort } from '../src/tutor/pipeline/photo-dictation.port'
 import { createFakeClassifier } from '../src/tutor/pipeline/providers/fake-classifier'
-import { createFakeGenerator } from '../src/tutor/pipeline/providers/fake-generator'
+import { createFakeGenerator, FAKE_IMAGE_TRANSCRIPT } from '../src/tutor/pipeline/providers/fake-generator'
 import { createFakePhotoDictation, FAKE_WORDLIST_MARKER } from '../src/tutor/pipeline/providers/fake-photo-dictation'
 import { SEVERE_EMOTION_RESPONSE } from '../src/tutor/pipeline/severe-template'
 import { createTutorPipeline } from '../src/tutor/pipeline/tutor-pipeline'
@@ -170,6 +170,7 @@ describe('S32 每轮决策记录', () => {
       evidence: { dictation: null, retrieval: null, materials: null, webSearch: null },
       photoProbe: 'SKIPPED',
       lesson: false,
+      problemSource: 'NONE',
     })
   })
 
@@ -229,80 +230,42 @@ describe('固定解法请求的分档', () => {
   })
 })
 
-describe('确定性解法流式展示', () => {
-  const lesson = { problem: '示例题面', solution: '算核给出的解法。' }
-  const lessonInput = (overrides: Partial<TutorReplyInput> = {}): TutorReplyInput => baseInput({
-    resolveLesson: () => lesson,
-    message: { messageId: 'm', text: '', stillStuck: true, imageId: null, audioId: null, image: null },
-    ...overrides,
-  })
-
-  it('安全分类后先发算核解法，不等模型；重度信号不展示解法', async () => {
-    let release: (() => void) | undefined
-    const waiting = new Promise<void>(resolve => { release = resolve })
-    const generatorSpy: GeneratorPort = { generate: async (_input, onPartial) => { await waiting; await onPartial?.('fullSolution', '模型自己写的解法'); return { text: '好。', fullSolution: '模型自己写的解法', modelVersion: 'test' } } }
-    const partial = vi.fn(async () => undefined)
-    const result = pipelineWith({ generator: generatorSpy }).generate(lessonInput(), partial)
-    await vi.waitFor(() => expect(partial).toHaveBeenCalledWith('fullSolution', '算核给出的解法。'))
-    release?.()
-    const draft = await result
-    // 模型写的另一份解法不展示，也不替换算核解法
-    expect(partial).not.toHaveBeenCalledWith('fullSolution', '模型自己写的解法')
-    expect(draft.fullSolution).toBe('算核给出的解法。')
-    partial.mockClear()
-    await pipelineWith({ generator: generatorSpy }).generate(lessonInput({ message: { messageId: 'm', text: '我不想活了', stillStuck: true, imageId: null, audioId: null, image: null } }), partial)
-    expect(partial).not.toHaveBeenCalled()
-  })
-})
-
 describe('明确要求动画的轮次（拍板 #15）', () => {
-  const lesson = { problem: '示例题面', solution: '算核给出的解法。' }
   const classifierSaying = (classification: { intent: string; emotionLevel: string; animationRequested: boolean }): ClassificationPort => ({
     classify: async () => ({ searchQuery: null, modelVersion: 'test', ...classification } as unknown as Awaited<ReturnType<ClassificationPort['classify']>>),
   })
   const asked: Partial<TutorReplyInput['message']> = { text: '那用动画给我讲解下将军饮马？', stillStuck: false, image: null }
 
-  it('分档认定要动画（哪怕意图被判成闲聊）：按题目处理、先出示例解法，回应标记为要解法的轮次', async () => {
-    const resolveLesson = vi.fn(() => lesson)
-    const partial = vi.fn(async () => undefined)
+  it('分档认定要动画（哪怕意图被判成闲聊）：按题目处理，回应标记为要解法的轮次', async () => {
     const draft = await pipelineWith({ classifier: classifierSaying({ intent: 'SMALL_TALK', emotionLevel: 'NONE', animationRequested: true }) })
-      .generate(baseInput({ message: { messageId: 'm', ...asked } as TutorReplyInput['message'], resolveLesson }), partial)
+      .generate(baseInput({ message: { messageId: 'm', ...asked } as TutorReplyInput['message'] }))
     expect(draft.intent).toBe('QUESTION')
     expect(draft.solutionRequested).toBe(true)
-    expect(draft.lesson).toEqual(lesson)
-    expect(draft.fullSolution).toBe('算核给出的解法。')
-    expect(partial).toHaveBeenCalledWith('fullSolution', '算核给出的解法。')
+    // S34 起没有确定性示例：解法一律由生成端口按题面写（这里断言它进了 draft，而不是被算核覆盖）。
+    expect(draft.fullSolution).toContain('完整解法')
   })
 
   it('分档认定要动画，但这一轮是回顾错题、学情、听写或拒答时不改成解法轮次', async () => {
     for (const intent of ['MISTAKE_REVIEW', 'INSIGHT_ANALYSIS', 'DICTATION', 'SAFETY_REFUSAL'] as const) {
-      const resolveLesson = vi.fn(() => lesson)
       const draft = await pipelineWith({ classifier: classifierSaying({ intent, emotionLevel: 'NONE', animationRequested: true }) })
-        .generate(baseInput({ message: { messageId: 'm', ...asked } as TutorReplyInput['message'], resolveLesson }))
+        .generate(baseInput({ message: { messageId: 'm', ...asked } as TutorReplyInput['message'] }))
       expect(draft.intent, intent).toBe(intent)
       expect(draft.solutionRequested, intent).toBeFalsy()
-      expect(draft.lesson, intent).toBeUndefined()
-      expect(resolveLesson, intent).not.toHaveBeenCalled()
     }
   })
 
   it('不当请求即使提到动画也不给解法', async () => {
-    const resolveLesson = vi.fn(() => lesson)
     const draft = await pipelineWith({ classifier: classifierSaying({ intent: 'SAFETY_REFUSAL', emotionLevel: 'INAPPROPRIATE', animationRequested: true }) })
-      .generate(baseInput({ message: { messageId: 'm', ...asked } as TutorReplyInput['message'], resolveLesson }))
+      .generate(baseInput({ message: { messageId: 'm', ...asked } as TutorReplyInput['message'] }))
     expect(draft.solutionRequested).toBeFalsy()
-    expect(draft.lesson).toBeUndefined()
     expect(draft.fullSolution).toBeUndefined()
   })
 
-  it('没有明确要求动画的普通提问：不选示例、不标记要解法', async () => {
-    const resolveLesson = vi.fn(() => lesson)
+  it('没有明确要求动画的普通提问：不标记要解法', async () => {
     const draft = await pipelineWith({ classifier: classifierSaying({ intent: 'QUESTION', emotionLevel: 'NONE', animationRequested: false }) })
-      .generate(baseInput({ message: { messageId: 'm', ...asked, text: '将军饮马怎么解' } as TutorReplyInput['message'], resolveLesson }))
+      .generate(baseInput({ message: { messageId: 'm', ...asked, text: '将军饮马怎么解' } as TutorReplyInput['message'] }))
     expect(draft.solutionRequested).toBeFalsy()
-    expect(draft.lesson).toBeUndefined()
     expect(draft.fullSolution).toBeUndefined()
-    expect(resolveLesson).not.toHaveBeenCalled()
   })
 })
 
@@ -880,5 +843,97 @@ describe('联网查资料（WEB_LOOKUP）', () => {
       },
     }).generate(lookupInput('帮我找一下上次做错的那道题'))
     expect(receivedToggle).toBe(false)
+  })
+})
+
+describe('S35 题面由模型给并经程序校验', () => {
+  const CHICKEN = '有鸡兔同笼上有35头下有94足问鸡兔各几盒？'
+  const problemTurn = { role: 'CHILD' as const, text: CHICKEN, stillStuck: false }
+  const assistantTurn = { role: 'ASSISTANT' as const, text: '好，我一次讲完，跟着每一步看。', stillStuck: false }
+
+  /** 记录送进生成端的那一份输入：要验证「要不要题面」是按轮次决定的。 */
+  function recordingGenerator() {
+    const inner = createFakeGenerator()
+    const seen: { problemTextWanted?: boolean }[] = []
+    const generator: GeneratorPort = {
+      generate: async (input, onPartial) => {
+        seen.push({ problemTextWanted: input.problemTextWanted })
+        return inner.generate(input, onPartial)
+      },
+    }
+    return { generator, seen }
+  }
+
+  it('「再次用动画给我讲解下」：题面取上一轮那道题，来历记 HISTORY_QUOTE', async () => {
+    const { generator: recording } = recordingGenerator()
+    const draft = await pipelineWith({ generator: recording }).generate(
+      baseInput({
+        message: { messageId: 'msg_2', text: '再次用动画给我讲解下', stillStuck: false, imageId: null, audioId: null },
+        recentHistory: [problemTurn, assistantTurn, { role: 'CHILD', text: '再次用动画给我讲解下', stillStuck: false }],
+      }),
+    )
+    expect(draft.problemText).toBe(CHICKEN)
+    expect(draft.turnTrace.problemSource).toBe('HISTORY_QUOTE')
+    expect(draft.solutionRequested).toBe(true)
+  })
+
+  it('编造的题面被丢弃：不落题面，留痕 REJECTED，动画只能走正则兜底', async () => {
+    const draft = await pipelineWith({}).generate(
+      baseInput({
+        message: { messageId: 'msg_3', text: `看个动画吧替身记号编题面`, stillStuck: false, imageId: null, audioId: null },
+        recentHistory: [problemTurn, assistantTurn],
+      }),
+    )
+    expect(draft.problemText).toBeUndefined()
+    expect(draft.turnTrace.problemSource).toBe('REJECTED')
+  })
+
+  it('拍图提问：转写落库，来历记 IMAGE_TRANSCRIPT', async () => {
+    const draft = await pipelineWith({}).generate(
+      baseInput({
+        message: {
+          messageId: 'msg_4',
+          text: '',
+          stillStuck: false,
+          imageId: 'img_1',
+          image: { mimeType: 'image/png', base64: 'AAAA' },
+          audioId: null,
+        },
+      }),
+    )
+    expect(draft.problemText).toBe(FAKE_IMAGE_TRANSCRIPT)
+    expect(draft.turnTrace.problemSource).toBe('IMAGE_TRANSCRIPT')
+  })
+
+  it('普通提问不问题面：不加这一项输出，留痕 NONE', async () => {
+    const { generator: recording, seen } = recordingGenerator()
+    const draft = await pipelineWith({ generator: recording }).generate(
+      baseInput({ message: { messageId: 'msg_5', text: '鸡兔同笼是什么意思', stillStuck: false, imageId: null, audioId: null } }),
+    )
+    expect(seen[0]?.problemTextWanted).toBeFalsy()
+    expect(draft.problemText).toBeUndefined()
+    expect(draft.turnTrace.problemSource).toBe('NONE')
+  })
+
+  it('听写照片不转写：不带图的听写轮不问题面', async () => {
+    const { generator: recording, seen } = recordingGenerator()
+    await pipelineWith({
+      generator: recording,
+      classifier: {
+        classify: async () => ({ intent: 'DICTATION', emotionLevel: 'NONE', modelVersion: 'test', searchQuery: null, animationRequested: false }),
+      },
+    }).generate(
+      baseInput({
+        message: {
+          messageId: 'msg_6',
+          text: '帮我听写这上面的词',
+          stillStuck: false,
+          imageId: 'img_2',
+          image: { mimeType: 'image/png', base64: 'AAAA' },
+          audioId: null,
+        },
+      }),
+    )
+    expect(seen[0]?.problemTextWanted).toBeFalsy()
   })
 })

@@ -1,15 +1,17 @@
 /**
  * 自由页道的受控替身（缺省）：不联网、确定性，让「自由页道 → 产物仓 → 出卡」这条链在门禁栈里可测。
  *
- * 与通用道替身同一个思路：不装成真实模型的水平，但解题、写页面、检查、落库走的是和正式实现
+ * 与正式实现同一个思路：不装成真实模型的水平，但解题、写页面、检查、落库走的是和正式实现
  * 同一段编排代码。替身只认梯形面积这一类形状固定的题（读题靠正则），带旋钮模拟各类失败路径，
- * 供单测与门禁覆盖「不出卡」的各个原因。
+ * 供单测与门禁覆盖「不出卡」的各个原因；门禁集成用例还可以在题面里带记号来点戏（见 fake-marks）。
  */
-import { createFreePageLane, type FreePageArtifactStore, type FreePageLanePort, type FreePageRunner } from './freepage-lane'
+import { createFreePageLane, type FreePageArtifactStore, type FreePageLanePort } from './freepage-lane'
 import type { FreePageAsk } from './prompts'
 import type { ArtifactStorePort } from '../artifact-store'
-import type { FreePageRuntime } from './runtime-checks'
+import type { FreePageRunner, FreePageRuntime } from './runtime-checks'
 import { isStampProblem, stampPageSource, STAMP_CAPTIONS, STAMP_FACTS, STAMP_SOLVE } from './fake-stamp'
+import { FAKE_CAPTIONS, fakePageSource } from './fake-page-source'
+import { FAKE_MARKS, FAKE_PAGE_MISMATCH_MARK, FAKE_SOLVE_MISMATCH_MARK, FAKE_UNSOLVABLE_MARK } from './fake-marks'
 
 /** 替身默认演的题：梯形上底 4、下底 10、高 12，拼成平行四边形底 14、面积 84。 */
 export const FAKE_PROBLEM_TEXT = '一个梯形，上底 4 厘米，下底 10 厘米，高 12 厘米，2 个这样的梯形可拼成平行四边形。它的面积是多少平方厘米？'
@@ -28,12 +30,6 @@ const FAKE_SOLVE = {
   steps: ['两个一样的梯形可以拼成一个平行四边形', '平行四边形的底是上底加下底 14 厘米', '面积是底乘高除以 2，等于 84 平方厘米'],
 }
 
-export const FAKE_CAPTIONS = [
-  '两个一模一样的梯形，把其中一个翻个面，拼在一起。',
-  '拼成了平行四边形，底是上底加下底，14 厘米；高还是 12 厘米。',
-  '平行四边形的面积是底乘高，两个梯形拼成的，所以一个梯形就是 14 乘 12 除以 2，等于 84 平方厘米。',
-]
-
 export const FAKE_FACTS = {
   givens: [
     { label: '上底', value: '4', unit: '厘米' },
@@ -46,63 +42,15 @@ export const FAKE_FACTS = {
   ],
 }
 
-/** 替身的页面：内联 SVG 分三幕，learnaStages/learnaGo 齐全，零外链，静态检查能过。 */
-export function fakePageSource(): string {
-  return [
-    '<!doctype html>',
-    '<html lang="zh-CN">',
-    '<head>',
-    '<meta charset="utf-8">',
-    '<title>梯形面积公式的由来</title>',
-    '<style>body{margin:0;font-family:sans-serif;background:#fafafc}.wrap{padding:12px}.caption{min-height:2.5em;font-size:15px}</style>',
-    '</head>',
-    '<body>',
-    '<div class="wrap">',
-    '<svg id="scene" viewBox="0 0 600 360" role="img" aria-label="梯形拼成平行四边形">',
-    '<g id="fig"></g>',
-    '</svg>',
-    '<p class="caption" id="caption"></p>',
-    '<div>',
-    '<button id="prev" type="button">上一步</button>',
-    '<button id="next" type="button">下一步</button>',
-    '<button id="auto" type="button">自动讲解</button>',
-    '</div>',
-    '</div>',
-    '<script>',
-    'var captions = [',
-    ...FAKE_CAPTIONS.map((caption) => `  ${JSON.stringify(caption)},`),
-    '];',
-    'function draw(stage) {',
-    '  var fig = document.getElementById("fig");',
-    '  var fill = ["#bcd4ec", "#9fc1e4", "#7fb3ff"][stage] || "#7fb3ff";',
-    '  var parts = "";',
-    '  if (stage === 0) {',
-    '    parts = \'<polygon points="150,260 250,140 350,140 450,260" fill="\' + fill + \'" stroke="#345" />\';',
-    '  } else if (stage === 1) {',
-    '    parts = \'<polygon points="150,260 250,140 350,140 450,260" fill="#bcd4ec" stroke="#345" />\';',
-    '    parts += \'<polygon points="450,260 350,140 550,140 650,260" fill="\' + fill + \'" stroke="#345" />\';',
-    '    parts += \'<text x="330" y="300" font-size="20">底 = 4 + 10 = 14 厘米</text>\';',
-    '  } else {',
-    '    parts = \'<polygon points="150,260 250,140 350,140 450,260" fill="#bcd4ec" stroke="#345" />\';',
-    '    parts += \'<polygon points="450,260 350,140 550,140 650,260" fill="#bcd4ec" stroke="#345" />\';',
-    '    parts += \'<text x="300" y="80" font-size="22">14 × 12 ÷ 2 = 84 平方厘米</text>\';',
-    '  }',
-    '  fig.innerHTML = parts;',
-    '  document.getElementById("caption").textContent = captions[stage];',
-    '}',
-    'window.learnaStages = function () { return captions.length; };',
-    'window.learnaGo = function (i) { draw(i); return captions[i]; };',
-    'draw(0);',
-    '</script>',
-    '</body>',
-    '</html>',
-  ].join('\n')
-}
-
 /** 替身会演出的失败路径（缺省全不开启，即好路径）。 */
 export interface FakeFreePageOptions {
   /** 解题就说这道题算不了。 */
   unanswerable?: boolean
+  /**
+   * 独立解题的核对旋钮（S34）：first = 第一次的算式算不出给的数值（重解一次就能过）；
+   * always = 两次都对不上，用来演「我没算对」。
+   */
+  solveMismatch?: 'first' | 'always'
   /** 写页面直接说不适合做动画。 */
   notVisualizable?: boolean
   /** 首版页面带截断标记（重写给好页面）。 */
@@ -119,22 +67,53 @@ export interface FakeFreePageOptions {
   pageErrors?: boolean
 }
 
+/** 把最终答案的算式改成一个算不出该数值的式子：用来演「核对不过」。 */
+function withBrokenFormula(solved: unknown): unknown {
+  const record = { ...(solved as Record<string, unknown>) }
+  const results = Array.isArray(record.results) ? record.results : []
+  record.results = results.map((entry) => {
+    if (!entry || typeof entry !== 'object' || (entry as Record<string, unknown>).final !== true) {
+      return entry
+    }
+    const item = { ...(entry as Record<string, unknown>) }
+    item.formula = `${String(item.formula ?? item.value)}+1`
+    return item
+  })
+  return record
+}
+
+/** 题面里带的记号：解题、写页面、重写三种输入都把题面放在「孩子的话」里。 */
+function markOf(input: Record<string, unknown>): string | undefined {
+  const text = input['孩子的话']
+  return typeof text === 'string' ? FAKE_MARKS.find((mark) => text.includes(mark)) : undefined
+}
+
 /** 按旋钮出题的替身 ask：solve 永远是同一份独立解题，write/rewrite 按旋钮和次数演。 */
 export function createFakeFreePageAsk(options: FakeFreePageOptions = {}): FreePageAsk {
   let writes = 0
+  let solves = 0
   return async (tag, input) => {
     const isStamp = isStampProblem(input)
+    const mark = markOf(input)
     if (tag === 'solve') {
-      if (options.unanswerable) {
+      if (options.unanswerable || mark === FAKE_UNSOLVABLE_MARK) {
         return { answerable: false, reason: '这道题缺条件，算不出结果' }
       }
-      return isStamp ? STAMP_SOLVE : FAKE_SOLVE
+      solves += 1
+      const base = isStamp ? STAMP_SOLVE : FAKE_SOLVE
+      // 旋钮与记号命中哪个都演核对不过：first 只坏第一次，always 两次都坏。
+      const mismatch = options.solveMismatch ?? (mark === FAKE_SOLVE_MISMATCH_MARK ? 'always' : undefined)
+      if (!mismatch) {
+        return base
+      }
+      const broken = mismatch === 'always' || solves === 1
+      return broken ? withBrokenFormula(base) : base
     }
     writes += 1
     if (options.notVisualizable) {
       return { visualizable: false, reason: '这道题是概念解释，不合适用动画来讲' }
     }
-    const mismatch = options.valueMismatch
+    const mismatch = options.valueMismatch || mark === FAKE_PAGE_MISMATCH_MARK
     if (isStamp && !mismatch && !options.externalLinkFirst && !options.truncatedFirst) {
       return { visualizable: true, title: '邮票数量变化', html: stampPageSource(), facts: STAMP_FACTS }
     }
@@ -175,7 +154,8 @@ export function createFakeRunner(options: FakeFreePageOptions = {}): FreePageRun
         caption,
         svg: true,
         svgHtml: svgHtml[index],
-        texts: [caption],
+        // 空白旋钮演的是「真的什么都没画」；只有文字的写法由 combineChecks 单测单独覆盖。
+        texts: options.blankStages ? [] : [caption],
         shapes: options.blankStages ? 0 : index === 0 ? 1 : 2,
         paintedRatio: options.blankStages ? 0 : 0.25,
       })),

@@ -6,7 +6,18 @@
  */
 import { SEVERE_EMOTION_RESPONSE } from '../severe-template'
 import type { GeneratorPort, TutorGeneratorInput, TutorGeneratorOutput } from '../generator.port'
+import { resolveAnimationProblem } from '../../../animation/animation-request'
 import { dictationKindUnit } from './dictation-kind'
+
+/**
+ * 拍图题的替身转写（S35）：门禁栈读不了图，用固定题目演「转写落库 → 下一轮看得见」。
+ * 选梯形这道是为了让自由页替身能真的出卡（它只认这道形状固定的题），从而验到「拍图 → 还是不会 → 出卡」整条链。
+ */
+export const FAKE_IMAGE_TRANSCRIPT = '一个梯形，上底 4 厘米，下底 10 厘米，高 12 厘米，2 个这样的梯形可拼成平行四边形。它的面积是多少平方厘米？'
+/** 题面编造记号（S35）：题面里带它，替身就交一份会话里根本没有的题面，用来验校验会丢弃。 */
+export const FAKE_FABRICATED_PROBLEM_MARK = '替身记号编题面'
+export const FAKE_MISSING_PROBLEM_MARK = '替身记号追问漏题面'
+const FAKE_FABRICATED_PROBLEM = '1+1 等于几？'
 
 const MODEL_VERSION = 'fake-generator-v1'
 /** 轻度情绪的「先接住」开场：不展开说教，也不跳过。 */
@@ -15,6 +26,8 @@ const MILD_PREFIX = '听起来你现在挺不好受的，先把这口气缓一�
 export function createFakeGenerator(): GeneratorPort {
   return {
     async generate(input: TutorGeneratorInput): Promise<TutorGeneratorOutput> {
+      // 题面只在提示词要求时给（S35），与真实适配器同一形状：没要求就不带这一项。
+      const problemText = input.problemTextWanted ? { problemText: fakeProblemTextOf(input) } : {}
       // SEVERE 不该走到这里（上游短路）；真走到了也回固定模板，绝不自由发挥。
       if ((input.emotionLevel as string) === 'SEVERE') {
         return { text: SEVERE_EMOTION_RESPONSE, speakable: true, modelVersion: 'severe-fixed-template-fallback' }
@@ -24,7 +37,7 @@ export function createFakeGenerator(): GeneratorPort {
       }
       switch (input.intent) {
         case 'INSIGHT_ANALYSIS':
-          return { text: withPrefix(input, insightText(input)), speakable: true, modelVersion: MODEL_VERSION }
+          return { text: withPrefix(input, insightText(input)), ...problemText, speakable: true, modelVersion: MODEL_VERSION }
         case 'DICTATION':
           return { text: withPrefix(input, dictationText(input)), speakable: true, modelVersion: MODEL_VERSION }
         case 'MISTAKE_REVIEW':
@@ -52,11 +65,13 @@ export function createFakeGenerator(): GeneratorPort {
             ? {
                 text: withPrefix(input, '好，我一次讲完，跟着每一步往下看，哪一步没跟上就告诉我。'),
                 ...fullSolutionOf(input),
+                ...problemText,
                 speakable: true,
                 modelVersion: MODEL_VERSION,
               }
             : {
                 text: withPrefix(input, `${questionText(input)}${materialText(input)}`),
+                ...problemText,
                 speakable: true,
                 modelVersion: MODEL_VERSION,
               }
@@ -191,6 +206,24 @@ function insightText(input: TutorGeneratorInput): string {
     .map((point) => `${point.label}（近 ${point.sampleCount} 次里对 ${Math.round(point.recentAccuracy * 100)}%）`)
     .join('、')
   return `最近有证据的薄弱点是：${points}。我们挑第一个开始，先说你会怎么下手？`
+}
+
+/**
+ * 题面的替身（S35）：照真实模型的规矩给——本轮原话里有题就摘题，没有就往前找最近一条真正带题面的孩子消息，
+ * 拍图轮给固定转写；两种情况都没有时给 null。题面里带记号时交一份会话里没有的题面，用来验校验会丢弃。
+ */
+function fakeProblemTextOf(input: TutorGeneratorInput): string | null {
+  if (input.message.text.includes(FAKE_FABRICATED_PROBLEM_MARK)) {
+    return FAKE_FABRICATED_PROBLEM
+  }
+  if (input.message.hasImage) {
+    return FAKE_IMAGE_TRANSCRIPT
+  }
+  // 只在后续追问模拟漏填，让上一轮拍图仍可正常转写。
+  if (input.message.stillStuck && input.history.some(turn => turn.text.includes(FAKE_MISSING_PROBLEM_MARK))) {
+    return null
+  }
+  return resolveAnimationProblem(input.history)
 }
 
 function clip(text: string, maxLength: number): string {

@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { staticChecks, shapeChecks, type FreePageAnswer } from './static-checks'
-import { fakePageSource } from './fake-lane'
+import { fakePageSource } from './fake-page-source'
 
 const goodFacts = {
   givens: [{ label: '上底', value: '4' }],
@@ -66,6 +66,14 @@ describe('shapeChecks 模型答案的形状检查', () => {
 
   it('AC-S23 不是对象直接拦', () => {
     expect(shapeChecks('不是 JSON')).toContainEqual(expect.stringContaining('JSON 对象'))
+  })
+
+  it('S34 拿不到页面（模型空响应/超时）只报这一件事，交给重写', () => {
+    const errors = shapeChecks({ writeFailed: true, writeFailure: '模型没有返回内容' })
+    expect(errors).toHaveLength(1)
+    expect(errors[0]).toContain('模型没有返回内容')
+    // 没给原因也能退回一条人话，不能让重写提示里出现空串。
+    expect(shapeChecks({ writeFailed: true })[0]).toContain('没有返回可用内容')
   })
 
   it('AC-S23 截断答案只报截断（别的错等重写后再看）', () => {

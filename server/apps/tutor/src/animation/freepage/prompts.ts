@@ -6,6 +6,7 @@
  * 供应商的 JSON 模式要求提示里出现「json」一词，两份提示的「只输出一个 JSON 对象」都满足。
  */
 import { callChatCompletion } from '../../tutor/pipeline/providers/llm-chat'
+import { writeSoftFailureOf } from './write-answer'
 
 export type FreePagePromptTag = 'solve' | 'write' | 'rewrite'
 
@@ -13,7 +14,7 @@ export type FreePagePromptTag = 'solve' | 'write' | 'rewrite'
 export type FreePageAsk = (tag: FreePagePromptTag, input: Record<string, unknown>) => Promise<unknown>
 
 /** 提示词版本：进指纹与 modelVersion，改提示即换指纹，不会命中旧页面。 */
-export const FREE_PAGE_PROMPT_VERSION = 'gen2-v6-result-binding'
+export const FREE_PAGE_PROMPT_VERSION = 'gen2-v8-draw-shapes'
 
 /** 独立解题的时限与温度：研究用的值（30 秒、温度 0.1）。 */
 export const SOLVE_TIMEOUT_MS = 30_000
@@ -41,7 +42,7 @@ const SOLVE_SYSTEM = `【gen-solve】
 要求：
 - givens：题目里给出的每一个数，原样。
 - results：列出最终答案和必要的中间量。最终答案（孩子问的那个结果）加 "final": true，问了几样东西就标几个。每个最终答案的 label 写清所求对象和量，不要包含最终数值；不同最终答案名称不得相同。最终答案的 value 只写数值本身、不带单位；分数写成 5/6，带圆周率写成 16*pi，除不尽保留分数，单位单独写 unit。
-- 每个标 final 的结果必须是可计算数值，并提供 formula：只用题面中的数字列出单个表达式（不要等号、单位或中间结果），可用 + - * / ^、括号和 pi；平方、立方的指数 2、3 可使用。不能给出可计算算式时不要编造。
+- 每个标 final 的结果必须是可计算数值，并提供 formula：列出单个表达式（不要等号、单位或中间结果），可用 + - * / ^、括号和 pi；平方、立方的指数 2、3 可使用。算式里的数字优先用题面给出的；解法必需的常识数（鸡 2 只脚、兔 4 只脚、1 米 = 100 厘米这类）也可以直接用，但必须是题目公认的条件。不能给出可计算算式时不要编造。
 - 「用动画说明……为什么……」「……是怎么来的」若要求具体数值，也要把最终数值列进 results。只问一般公式、文字判断或概念而没有可复算数值时，不能编成数值答案。
 - 注意单位换算（米和厘米、分钟和小时）；算式需完整呈现实际换算，不能虚构题目数据。
 - 如果条件不足、不是数学题、或者没有可复算的数值最终答案，输出 { "answerable": false, "reason": "一句话" }。`
@@ -91,11 +92,20 @@ const WRITE_SYSTEM = `【gen-write】
 10. 整个 HTML 不超过 3 万个字符。
 11. 版面：标签放在图形外侧，不压线、不压点，标签之间也不互相压住；一幕里同时在画面上的文字不要太多；任何文字都不能超出画面。
 12. 不要用样式表把内容先藏起来（opacity:0、visibility:hidden、display:none）再靠脚本显示——脚本一出错，整幕就是空白。每一幕的内容默认可见，由 learnaGo 直接把它设成这一幕的最终画面。
-13. 讲到什么，画面上就要真的发生什么：说「复制一个」就多出一个一模一样的，说「旋转」就画出转过去之后的位置，说「拼成」就拼在一起、没有缝隙也没有重叠。讲解词说拼成了什么图形，画出来的轮廓就得是那个图形。`
+13. 讲到什么，画面上就要真的发生什么：说「复制一个」就多出一个一模一样的，说「旋转」就画出转过去之后的位置，说「拼成」就拼在一起、没有缝隙也没有重叠。讲解词说拼成了什么图形，画出来的轮廓就得是那个图形。
+14. 对象要用图形画出来：每一幕里讲到的对象（鸡、兔、杯子、线段、长方形……）都要用 rect、circle、ellipse、polygon、path、line 画出形状；文字和 emoji 只能做标注，不能代替图形。整幕只有文字或 emoji（比如排一行 🐔 当鸡）会被程序判成「没有画出图形」。`
 
 /** 解题的输入：只有孩子的话。不给任何题的解法示例。 */
-export function solveInput(problemText: string): Record<string, unknown> {
-  return { '孩子的话': problemText }
+export function solveInput(problemText: string, feedback?: string[]): Record<string, unknown> {
+  if (!feedback || feedback.length === 0) {
+    return { '孩子的话': problemText }
+  }
+  // 重解只带「核对没通过」这一层，不改题目、不透露程序期望的答案。
+  return {
+    '孩子的话': problemText,
+    '上一轮没通过的地方': feedback,
+    '要求': '重新独立解一遍这道题，输出同样结构的 JSON 对象；算式要能算出你给出的最终数值。',
+  }
 }
 
 export interface FinalResultTarget {
@@ -119,7 +129,7 @@ export function repairInput(problemText: string, previous: Record<string, unknow
   }
 }
 
-/** 模型偶尔会把答案再包一层（content、action 等），这里拆开——与通用道同一份 unwrap 逻辑。 */
+/** 模型偶尔会把答案再包一层（content、action 等），这里拆开。 */
 const WRAPPER_KEYS = ['content', 'action', 'response', 'result', 'answer']
 
 function unwrapAnswer(parsed: unknown): unknown {
@@ -145,23 +155,34 @@ export function createFreePageAsk(model: string): FreePageAsk {
     const isWrite = tag !== 'solve'
     let truncated = false
     let usage: { prompt: number; completion: number } | null = null
-    const content = await callChatCompletion({
-      model,
-      purpose: isWrite ? 'freepage-write' : 'freepage-solve',
-      temperature: isWrite ? WRITE_TEMPERATURE : SOLVE_TEMPERATURE,
-      timeoutMs: isWrite ? WRITE_TIMEOUT_MS : SOLVE_TIMEOUT_MS,
-      jsonMode: true,
-      system: isWrite ? WRITE_SYSTEM : SOLVE_SYSTEM,
-      user: JSON.stringify(input),
-      maxTokens: isWrite ? WRITE_MAX_TOKENS : undefined,
-      onFinish: isWrite
-        ? (info) => {
-            truncated = info.truncated
-            usage = info.usage
-          }
-        : undefined,
-    })
-    const answer = unwrapAnswer(JSON.parse(content.replace(/^```(?:json)?\s*|\s*```$/g, '')))
+    let parsed: unknown
+    try {
+      const content = await callChatCompletion({
+        model,
+        purpose: isWrite ? 'freepage-write' : 'freepage-solve',
+        temperature: isWrite ? WRITE_TEMPERATURE : SOLVE_TEMPERATURE,
+        timeoutMs: isWrite ? WRITE_TIMEOUT_MS : SOLVE_TIMEOUT_MS,
+        jsonMode: true,
+        system: isWrite ? WRITE_SYSTEM : SOLVE_SYSTEM,
+        user: JSON.stringify(input),
+        maxTokens: isWrite ? WRITE_MAX_TOKENS : undefined,
+        onFinish: isWrite
+          ? (info) => {
+              truncated = info.truncated
+              usage = info.usage
+            }
+          : undefined,
+      })
+      parsed = JSON.parse(content.replace(/^```(?:json)?\s*|\s*```$/g, ''))
+    } catch (error) {
+      // 供应商空响应、超时、断流，或输出被截断导致 JSON 不完整：写页面交回软失败，由检查触发重写；
+      // 解题失败仍当错误抛出。
+      if (!isWrite) {
+        throw error
+      }
+      return writeSoftFailureOf(error)
+    }
+    const answer = unwrapAnswer(parsed)
     if (!isWrite || !answer || typeof answer !== 'object' || Array.isArray(answer)) {
       return answer
     }

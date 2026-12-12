@@ -47,22 +47,29 @@ function solutionRow(overrides: Partial<ChatMessage> = {}): ChatMessage {
 }
 
 describe('动画制作进度怎么交给孩子端（拍板 #17）', () => {
-  it('制作中：做到哪一步随消息返回', () => {
-    const view = toMessageView(solutionRow({ animationState: 'GENERATING', animationProgress: { phase: 'ACTING', step: 2 } }))
+  it('制作中：步骤列表随消息返回', () => {
+    const steps = [
+      { key: 'SOLVE', status: 'DONE', count: 2 },
+      { key: 'WRITE', status: 'RUNNING' },
+    ]
+    const view = toMessageView(solutionRow({ animationState: 'GENERATING', animationProgress: { steps } }))
     expect(view.animationState).toBe('GENERATING')
-    expect(view.animationProgress).toEqual({ phase: 'ACTING', step: 2 })
+    expect(view.animationProgress).toEqual({ steps })
   })
 
-  it('进度形状不符就当没有：阶段码不认识、个数不是正整数、带了别的字段', () => {
+  it('进度形状不符就当没有：步骤码或状态不认识、个数不是正整数、带了别的字段', () => {
     expect(parseAnimationProgress(null)).toBeNull()
     expect(parseAnimationProgress('ACTING')).toBeNull()
-    expect(parseAnimationProgress([{ phase: 'ACTING' }])).toBeNull()
-    expect(parseAnimationProgress({ phase: 'THINKING' })).toBeNull()
-    expect(parseAnimationProgress({ phase: 'ACTING', step: 0 })).toEqual({ phase: 'ACTING' })
-    expect(parseAnimationProgress({ phase: 'ACTING', step: 1.5 })).toEqual({ phase: 'ACTING' })
-    expect(parseAnimationProgress({ phase: 'PLANNING', plannedCuts: -1 })).toEqual({ phase: 'PLANNING' })
+    expect(parseAnimationProgress([{ key: 'SOLVE', status: 'DONE' }])).toBeNull()
+    // S34 之前的历史行是 { phase } 形状：解析不出步骤列表，按没有进度处理
+    expect(parseAnimationProgress({ phase: 'ACTING', step: 2 })).toBeNull()
+    expect(parseAnimationProgress({ steps: [] })).toBeNull()
+    expect(parseAnimationProgress({ steps: [{ key: 'THINKING', status: 'DONE' }] })).toBeNull()
+    expect(parseAnimationProgress({ steps: [{ key: 'SOLVE', status: 'PAUSED' }] })).toBeNull()
+    expect(parseAnimationProgress({ steps: [{ key: 'SOLVE', status: 'DONE', count: 0 }] })).toEqual({ steps: [{ key: 'SOLVE', status: 'DONE' }] })
+    expect(parseAnimationProgress({ steps: [{ key: 'SOLVE', status: 'DONE', count: 1.5 }] })).toEqual({ steps: [{ key: 'SOLVE', status: 'DONE' }] })
     // 契约里没有的字段（比如谁手滑写进去的模型原话）不带出去
-    expect(parseAnimationProgress({ phase: 'ACTING', step: 2, note: '模型说它想这样剪' })).toEqual({ phase: 'ACTING', step: 2 })
+    expect(parseAnimationProgress({ steps: [{ key: 'WRITE', status: 'RUNNING', note: '模型说它想这样写' }] })).toEqual({ steps: [{ key: 'WRITE', status: 'RUNNING' }] })
     const view = toMessageView(solutionRow({ animationState: 'GENERATING', animationProgress: { phase: 'THINKING' } }))
     expect(view.animationProgress).toBeUndefined()
   })
@@ -72,21 +79,41 @@ describe('动画制作进度怎么交给孩子端（拍板 #17）', () => {
       solutionRow({
         createdAt: new Date(Date.now() - 11 * 60_000),
         animationState: 'GENERATING',
-        animationProgress: { phase: 'ACTING', step: 3 },
+        animationProgress: { steps: [{ key: 'RENDER', status: 'RUNNING' }] },
       }),
     )
     expect(view.animationState).toBe('UNKNOWN')
     expect(view.animationProgress).toBeUndefined()
   })
 
-  it('出卡或没做成的消息不带进度', () => {
-    const stale = { phase: 'ACTING', step: 3 }
+  it('没做成时步骤表留着，并带上能直接给孩子看的那一句原因（S34）', () => {
+    const steps = [
+      { key: 'SOLVE', status: 'DONE', count: 2 },
+      { key: 'WRITE', status: 'FAILED' },
+    ]
+    const view = toMessageView(solutionRow({
+      animationState: 'UNAVAILABLE',
+      animationFailReason: 'ATTEMPTS_EXHAUSTED',
+      animationProgress: { steps },
+      animationFailDetail: '条件不够，缺兔子的脚数',
+    }))
+    expect(view.animationState).toBe('UNAVAILABLE')
+    expect(view.animationProgress).toEqual({ steps })
+    expect(view.animationFailDetail).toBe('条件不够，缺兔子的脚数')
+  })
+
+  it('没做成时原因详情为空或非字符串都不带出去', () => {
+    const blank = toMessageView(solutionRow({ animationState: 'UNAVAILABLE', animationFailDetail: '   ' }))
+    expect(blank.animationFailDetail).toBeUndefined()
+    const notString = toMessageView(solutionRow({ animationState: 'UNAVAILABLE', animationFailDetail: 42 as unknown as string }))
+    expect(notString.animationFailDetail).toBeUndefined()
+  })
+
+  it('出卡后不再带进度（S34 起没做成的消息保留步骤表，两条已经分家）', () => {
+    const stale = { steps: [{ key: 'RENDER', status: 'RUNNING' }] }
     const ready = toMessageView(solutionRow({ animationState: 'READY', animationProgress: stale }), null, { title: '卡', model: 'm', url: 'u', stageCount: 1 })
     expect(ready.animationState).toBe('READY')
     expect(ready.animationProgress).toBeUndefined()
-    const unavailable = toMessageView(solutionRow({ animationState: 'UNAVAILABLE', animationProgress: stale }))
-    expect(unavailable.animationState).toBe('UNAVAILABLE')
-    expect(unavailable.animationProgress).toBeUndefined()
   })
 })
 
@@ -99,7 +126,7 @@ describe('没做成的原因分类怎么交给孩子端（拍板 #17）', () => 
   it('历史消息和不认识的值当没有分类：前端用通用文案', () => {
     expect(asAnimationFailReason(null)).toBeNull()
     expect(asAnimationFailReason('模型超时了')).toBeNull()
-    for (const raw of ['NOT_SUPPORTED', 'PROBLEM_UNCLEAR', 'ATTEMPTS_EXHAUSTED', 'UNAVAILABLE']) {
+    for (const raw of ['NOT_SUPPORTED', 'PROBLEM_UNCLEAR', 'UNSOLVABLE', 'SOLVE_MISMATCH', 'ATTEMPTS_EXHAUSTED', 'UNAVAILABLE']) {
       expect(asAnimationFailReason(raw)).toBe(raw)
     }
     const legacy = toMessageView(solutionRow({ animationState: 'UNAVAILABLE' }))

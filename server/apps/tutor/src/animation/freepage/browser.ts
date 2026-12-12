@@ -119,7 +119,7 @@ const STAGE_VIEW_SCRIPT = `(() => {
       continue
     }
     const tag = element.tagName.toLowerCase()
-    if (['text', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'path'].includes(tag) &&
+    if (['text', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'path', 'use'].includes(tag) &&
         (box.left < svgBox.left - 1 || box.top < svgBox.top - 1 || box.right > svgBox.right + 1 || box.bottom > svgBox.bottom + 1) &&
         outOfBounds.length < 20) {
       outOfBounds.push(tag + (tag === 'text' ? ': ' + element.textContent.trim().slice(0, 60) : ''))
@@ -128,7 +128,7 @@ const STAGE_VIEW_SCRIPT = `(() => {
       if (element.textContent.trim()) {
         texts.push(element.textContent)
       }
-    } else if (['rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'path'].includes(tag)) {
+    } else if (['rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'path', 'use'].includes(tag)) {
       const filled = style.fill !== 'none'
       const stroked = style.stroke !== 'none' && style.stroke !== ''
       if (filled || stroked) {

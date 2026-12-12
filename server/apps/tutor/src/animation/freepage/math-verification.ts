@@ -1,5 +1,11 @@
-/** 自由页乙档核对：最终算式取自题面数字，并与数值结果精确一致。 */
-import { equalExact, evaluateExact, numbersInProblem, type ExactNumber } from './exact-number'
+/**
+ * 自由页乙档核对：最终算式要能精确算出模型给的答案。
+ *
+ * S34 起不再要求算式里的数字全部来自题面：很多题的解法本来就要用到题目没写的常识数
+ * （鸡兔同笼的「鸡 2 只脚、兔 4 只脚」），按题面数字卡死会让这类题永远出不了动画。
+ * 保留的防线是算式与答案的精确相等——答案必须是算出来的，不能凭感觉写一个数。
+ */
+import { equalExact, evaluateExact, type ExactNumber } from './exact-number'
 
 export interface VerifiedFinal {
   resultId: string
@@ -31,7 +37,7 @@ function matchesOptionalExpression(entry: object, value: ExactNumber): boolean {
 }
 
 /** 解析独立解题的所有最终结果；缺任何一个算式或数值都按不通过处理。 */
-export function verifySolvedMath(problem: string, solved: unknown): VerifiedFinals {
+export function verifySolvedMath(solved: unknown): VerifiedFinals {
   if (!solved || typeof solved !== 'object' || !('results' in solved) || !Array.isArray(solved.results)) {
     return { ok: false, reason: '独立解题没有结果' }
   }
@@ -41,7 +47,6 @@ export function verifySolvedMath(problem: string, solved: unknown): VerifiedFina
   if (finals.length === 0 || finals.length > 16) {
     return { ok: false, reason: '最终结果缺失或数量超过上限' }
   }
-  const numbers = numbersInProblem(problem)
   const values: VerifiedFinal[] = []
   const labels = new Set<string>()
   for (const entry of finals) {
@@ -55,7 +60,7 @@ export function verifySolvedMath(problem: string, solved: unknown): VerifiedFina
     }
     labels.add(normalizedLabel)
     try {
-      const calculated = evaluateExact(entry.formula, numbers)
+      const calculated = evaluateExact(entry.formula)
       const claimed = evaluateExact(entry.value)
       if (!equalExact(calculated, claimed) || !matchesOptionalExpression(entry, calculated)) {
         return { ok: false, reason: '算式结果与独立答案不一致' }

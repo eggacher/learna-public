@@ -42,11 +42,6 @@ export interface TutorReplyInput {
     image: { mimeType: string; base64: string } | null
   }
   /**
-   * 确定性示例选择（S18）：流水线在安全分类之后、确认这一轮要完整解法时才调用，
-   * 返回算核已算好的题面与解法；没有可用示例返回 null。
-   */
-  resolveLesson?: () => { problem: string; solution: string } | null
-  /**
    * 本会话最近一次听写卡（S26）：孩子说「再听一遍刚才那些词」时不重拍，直接从会话取回。
    * 只认最近一条带听写卡的小书童消息；更早的让孩子点历史卡片重新开始。
    */
@@ -56,6 +51,10 @@ export interface TutorReplyInput {
     role: 'CHILD' | 'ASSISTANT'
     text: string
     stillStuck: boolean
+    /** 那一轮所讲的题（S35）：拍图题的转写或逐字摘录，之后的轮次据此「看见」之前图片里的题 */
+    problemText?: string | null
+    /** 那一轮带了题图：没有转写时提示词只说「发来一张题图」，不假装知道图里的内容 */
+    hasImage?: boolean
   }[]
 }
 
@@ -76,8 +75,8 @@ export interface TutorReplyDraft {
   fullSolution?: string
   /** 这一轮按「要完整解法」处理：动画只为这类回应生成（S18 拍板 #15） */
   solutionRequested?: boolean
-  /** 流水线选用的确定性示例；有它时 fullSolution 就是它的解法，动画也用它的题面 */
-  lesson?: { problem: string; solution: string }
+  /** 这一轮所讲的题（S35，校验通过的那一份）：落孩子消息，动画取题面与之后的对话都靠它 */
+  problemText?: string
   /** 可朗读标记（拍板 #6/#13） */
   speakable?: boolean
   emotionLevel: TutorEmotionLevel

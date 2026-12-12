@@ -6,7 +6,7 @@
  * 出卡率统计以本题脚本口径为准（与管线接管口径一致：ok / failReason）。
  *
  * 用法：cd server/apps/tutor && node scripts/freepage-shadow-run.mjs [题面数上限]
- * 需要 .env 里的 VISION_* 凭据（与通用道同一套），浏览器用 Playwright 自带 Chromium。
+ * 需要 .env 里的 VISION_* 凭据，浏览器用 Playwright 自带 Chromium。
  */
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { loadEnv } from '@server/http'
@@ -54,9 +54,6 @@ function memoryStore(sink) {
       return undefined
     },
     async findReadyById() {
-      return null
-    },
-    async findReadyByFingerprint() {
       return null
     },
     async signedUrl() {

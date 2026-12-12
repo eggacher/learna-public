@@ -5,6 +5,7 @@
 import type { ConversationToolResult, ConversationToolRejection } from './conversation-tools'
 import { conversationToolNameOf } from './conversation-tools'
 import type { MaterialEvidence, RetrievalEvidence, WebSearchEvidence } from './evidence'
+import type { ProblemSource } from './problem-text'
 
 /** 回应的出路：安全模板短路 / 会话工具出卡 / 用模型的澄清问题代替回答 / 正常生成。 */
 export type TurnBranch = 'SAFETY_TEMPLATE' | 'TOOL_CARD' | 'CLARIFICATION' | 'GENERATED'
@@ -31,6 +32,8 @@ export interface TurnTrace {
   photoProbe: TurnPhotoProbe
   /** 是否用了确定性示例（算核解法） */
   lesson: boolean
+  /** 题面的来历（S35）：模型给的题面通过校验时写明从哪来，没要 / 没给 / 没通过分别为 NONE / NONE / REJECTED。 */
+  problemSource: ProblemSource
 }
 
 /** 在「全部留空」的基础上改写个别证据：给中途返回的分支用，免得每处手写一份四项字面量。 */
@@ -60,5 +63,5 @@ export function toolTraceOf(toolCall: unknown, result: ConversationToolResult | 
 
 /** 没走到取证就返回的轮次（安全短路、工具出卡、澄清）：取证留空、没探照片、没用示例。 */
 export function earlyTurnTrace(branch: Exclude<TurnBranch, 'GENERATED'>, tool: TurnTrace['tool']): TurnTrace {
-  return { branch, tool, evidence: NO_EVIDENCE, photoProbe: 'SKIPPED', lesson: false }
+  return { branch, tool, evidence: NO_EVIDENCE, photoProbe: 'SKIPPED', lesson: false, problemSource: 'NONE' }
 }

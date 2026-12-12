@@ -22,7 +22,7 @@ const NEGATED = /(?:不要|不想|不用|不需要|不必|别)(?:用|来|看|播
  * 指回上一轮题目的说法、指讲解本身的名词。把它们都去掉还剩东西，说明句子里带了题面。
  * 长词在前，短词在后，逐轮减到不再变化。
  */
-const REQUEST_WORDS = /那么|好吧|好的|这样|于是|然后|还有|另外|能否|可不可以|可否|请问|麻烦|能不能|我们|你们|想要|想看|希望|播放|演示|讲讲|讲解|解释|教教|一个|一下|这道题|这个题|那道题|那个题|这道|那道|这个|那个|上面|刚才|刚刚|之前|前面|解法|过程|步骤|教程|方式|方法|那|嗯|呃|好|行|就|也|还|再|又|才|请|能|可以|是否|愿意|我|你|您|想|要|给|用|来|看|放|讲|教|做|个|段|些|点|下|吗|么|呢|吧|啊|呀|哦|哈|啦|呗|了|的|地|得|着|过|嘛|它|题|版/g
+const REQUEST_WORDS = /再一次|又一遍|再次|重新|一遍|一次|再来|再讲|那么|好吧|好的|这样|于是|然后|还有|另外|能否|可不可以|可否|请问|麻烦|能不能|我们|你们|想要|想看|希望|播放|演示|讲讲|讲解|解释|教教|一个|一下|这道题|这个题|那道题|那个题|以上问题|以下问题|以上|以下|问题|这道|那道|这个|那个|上面|刚才|刚刚|之前|前面|解法|过程|步骤|教程|方式|方法|帮我|那|这|嗯|呃|好|行|就|也|还|再|又|才|请|能|可以|是否|愿意|我|你|您|想|要|给|用|来|看|放|讲|教|做|个|段|些|点|下|吗|么|呢|吧|啊|呀|哦|哈|啦|呗|了|的|地|得|着|过|嘛|它|题|版|帮/g
 
 /** 分档用的关键词口径：动画前面有向小书童索要的说法。 */
 const REQUEST_MARKER = /(?:请|麻烦|能不能|可以|能|给我|帮我|我要|我想|想要|想看|用|来|看|播放|演示|讲|来个|看个|放).{0,8}动画(?!片)/
@@ -73,7 +73,7 @@ function isStandalone(text: string): boolean {
  * 句首动画请求词，后面直接跟题面（连写或只隔一个逗号都算）。
  * 「动画」后面必须紧跟讲/演示这类动词：否则「给我讲讲动画是怎么做的」也会被当成请求。
  */
-const LEAD_IN = /^(?:你好|您好|请问)?[\s，,]*(?:请|能不能|可以|能|麻烦)?\s*(?:给我|帮我)?[\s，,]*(?:用|来|做|播放|看)?\s*(?:个|一个)?动画(?!片)[\s，,]*(?:给我|来)?[\s，,]*(?:讲解|讲讲|讲|解释|演示|说说|教教|教|看看)(?:一下|下)?/
+const LEAD_IN = /^(?:你好|您好|请问)?[\s，,]*(?:再次|重新|再|又)?[\s，,]*(?:请|能不能|可以|能|麻烦)?\s*(?:给我|帮我)?[\s，,]*(?:用|来|做|播放|看)?\s*(?:个|一个)?动画(?!片)[\s，,]*(?:给我|帮我|来)?[\s，,]*(?:讲解|讲讲|讲|解释|演示|说说|教教|教|看看)(?:一下|下)?/
 
 /** 分句标点：动画请求句也可能隔一个标点收在句尾（「给我讲讲将军饮马，用动画」）。 */
 const CLAUSE = /[，。！？,.!?；;\n]/
@@ -85,7 +85,18 @@ const CLAUSE = /[，。！？,.!?；;\n]/
 const TAIL = /(?:能不能|可以|能|请|麻烦)?[\s，。！？,.!?]*(?:给我|帮我)?[\s，。！？,.!?]*(?:(?:用|来|做|播放|看)[\s，。！？,.!?]*(?:个|一个)?动画(?!片)[\s，。！？,.!?]*(?:给我|来)?[\s，。！？,.!?]*(?:讲解|讲讲|讲|解释|演示|说说|教教|教|看看)(?:一下|下)?|[\s，。！？,.!?]*(?:来|做|播放)(?:个|一个)动画(?!片))(?:[\s，。！？,.!?]*(?:吗|吧|呢|么|嘛))?[\s，。！？,.!?]*$/
 
 /** 「这道题」「它」只是指回上一轮的题，本身没有新题面：按独立动画句处理，题面取上一轮。 */
-const BARE_REFERENCE = /^(?:它|这|那|上面|刚才|刚刚|前面|前边|之前)*(?:一)?(?:道|个|条)?(?:题|题目|题意|式子|算式|问题)?(?:儿)?$/
+const BARE_REFERENCE = /^(?:它|这|那|上面|以上|下面|以下|刚才|刚刚|前面|前边|之前)*(?:一)?(?:道|个|条)?(?:题|题目|题意|式子|算式|问题)?(?:儿)?$/
+
+/** 只由请求词、语气词与指代组成的「题面」其实是句首的口头填充（「再次」「重新」）：不算题面。 */
+function isFillerOnly(text: string): boolean {
+  let remainder = compactWords(text)
+  for (let round = 0; round < 6; round += 1) {
+    const next = remainder.replace(REQUEST_WORDS, '').replace(/动画/g, '')
+    if (next === remainder) break
+    remainder = next
+  }
+  return remainder.length === 0 || BARE_REFERENCE.test(remainder)
+}
 
 /** 句首请求词之后的原话。 */
 function leadInTopic(text: string): string | null {
@@ -122,5 +133,44 @@ export function extractAnimationTopic(text: string): string | null {
   const rawTopic = leadInTopic(trimmed) ?? trailingClauseTopic(trimmed) ?? tailTopic(trimmed)
   if (rawTopic === null) return null
   const topic = rawTopic.replace(/^[\s，,。.：:、]+/, '').replace(/[\s，,。.：:、！!？?]+$/, '').trim()
-  return BARE_REFERENCE.test(compact(topic)) ? '' : topic
+  // 题面只剩「再次」「重新」这类口头填充时，和只指回上一题同语义：题面取上一轮。
+  return isFillerOnly(topic) ? '' : topic
+}
+
+/** 会话里的一行，拍图轮可只带转写（制作动画取题面用）。 */
+export interface ConversationLine {
+  role: 'CHILD' | 'ASSISTANT'
+  text: string
+  problemText?: string | null
+}
+
+/** 同一轮可能问多道题，已有摘录和原文都可以作为后续逐字引用的依据。 */
+export function animationProblemCandidates(line: ConversationLine): string[] {
+  if (line.role !== 'CHILD') {
+    return []
+  }
+  const candidates: string[] = []
+  const stored = line.problemText?.trim()
+  if (stored) {
+    candidates.push(stored)
+  }
+  const text = line.text.trim()
+  if (text && !isAnimationOnlyRequest(text)) {
+    const topic = extractAnimationTopic(text) ?? text
+    if (topic && topic !== stored) {
+      candidates.push(topic)
+    }
+  }
+  return candidates
+}
+
+/** 从最近的孩子消息往前找，同一轮优先沿用已校验的题面，尤其是没有正文的拍图轮。 */
+export function resolveAnimationProblem(history: readonly ConversationLine[]): string | null {
+  for (let index = history.length - 1; index >= 0; index -= 1) {
+    const [problem] = animationProblemCandidates(history[index]!)
+    if (problem) {
+      return problem
+    }
+  }
+  return null
 }

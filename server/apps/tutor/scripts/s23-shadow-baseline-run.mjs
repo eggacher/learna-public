@@ -26,11 +26,12 @@ if (!workDir || !runId || !['dry', 'real'].includes(mode) || !storageRoot
   || process.env.TUTOR_FREE_PAGE_ANIMATION !== 'shadow') {
   throw new Error('不是指定的隔离 shadow 栈，拒绝执行')
 }
-if (mode === 'real' && (process.env.TUTOR_PIPELINE !== 'llm' || process.env.TUTOR_ANIMATION_PROVIDER !== 'llm'
+// S34 起模板与通用道下线，动画只剩自由页道：模型名只看 TUTOR_FREE_PAGE_MODEL。
+if (mode === 'real' && (process.env.TUTOR_PIPELINE !== 'llm'
   || process.env.TUTOR_FREE_PAGE_MODEL !== 'deepseek-v4-1-flash-261017')) {
   throw new Error('真实模型配置不符合冻结口径')
 }
-if (mode === 'dry' && (process.env.TUTOR_PIPELINE !== 'fake' || process.env.TUTOR_ANIMATION_PROVIDER !== 'fake')) {
+if (mode === 'dry' && (process.env.TUTOR_PIPELINE !== 'fake' || process.env.TUTOR_FREE_PAGE_MODEL)) {
   throw new Error('预演必须全 fake')
 }
 const journal = resolve(workDir, 'journal.jsonl')

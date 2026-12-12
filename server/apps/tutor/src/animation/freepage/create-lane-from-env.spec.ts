@@ -104,7 +104,6 @@ function storeStub(): ArtifactStorePort {
       rows.set(artifactId, { artifactId, status: 'GENERATING', fingerprint, page: null })
       return { kind: 'CLAIMED', artifact: { artifactId, pageMeta: null } }
     },
-    markReady: async () => { throw new Error('不该走到') },
     markReadyFreePage: async (artifactId: string, _fingerprint: string, _source: string, page: { title: string; stageCount: number; promptVersion: string }) => {
       const row = rows.get(artifactId)
       if (row) {
@@ -121,7 +120,6 @@ function storeStub(): ArtifactStorePort {
       }
     },
     findReadyById: async () => null,
-    findReadyByFingerprint: async () => null,
     signedUrl: async () => null,
   }
   return stub as unknown as ArtifactStorePort

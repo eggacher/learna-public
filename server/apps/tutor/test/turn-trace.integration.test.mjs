@@ -55,6 +55,8 @@ describe('S32 每轮决策记录与解惑质量统计', () => {
       evidence: { dictation: null, retrieval: null, materials: 'NONE', webSearch: null },
       photoProbe: 'SKIPPED',
       lesson: false,
+      // 普通提问不问题面（S35）：不加这一项输出，来历记 NONE
+      problemSource: 'NONE',
     })
     expect(JSON.stringify(reply.turnTrace)).not.toContain('鸡兔同笼')
   })

@@ -1,5 +1,5 @@
 /**
- * 环境开关 → 自由页道的装配（沿通用道的规矩，但多出四档放量与白名单）。
+ * 环境开关 → 自由页道的装配：四档放量与白名单。
  *
  * TUTOR_FREE_PAGE_ANIMATION：off（缺省，整条道关闭）/ shadow（只记不发）/ allowlist（白名单）/ all。
  * 用真实模型要再设 TUTOR_FREE_PAGE_MODEL（模型名）；没设走受控替身（门禁栈），替身自带脚本化 runner。
@@ -11,7 +11,8 @@ import type { ArtifactStorePort } from '../artifact-store'
 import { createFakeFreePageLane } from './fake-lane'
 import { createFreePageAsk } from './prompts'
 import { createPlaywrightRunner, resolveBrowserExecutable } from './browser'
-import { adaptArtifactStore, createFreePageLane, FREE_PAGE_LANE, type FreePageLanePort, type FreePageRunner } from './freepage-lane'
+import type { FreePageRunner } from './runtime-checks'
+import { adaptArtifactStore, createFreePageLane, FREE_PAGE_LANE, type FreePageLanePort } from './freepage-lane'
 
 export type FreePageMode = 'off' | 'shadow' | 'allowlist' | 'all'
 
@@ -22,7 +23,7 @@ export function parseFreePageMode(raw: string | undefined): FreePageMode {
   return FREE_PAGE_MODES.includes(raw as FreePageMode) ? (raw as FreePageMode) : 'off'
 }
 
-/** allowlist 档的账号 ID 列表；逗号、分号（全半角）或空格分隔，与通用道的分隔规则一致。 */
+/** allowlist 档的账号 ID 列表；逗号、分号（全半角）或空格分隔。 */
 export function parseFreePageAllowlist(raw: string | undefined): string[] {
   return (raw ?? '').split(/[,，;；\s]+/).map((item) => item.trim()).filter(Boolean)
 }
@@ -71,11 +72,11 @@ function withFakeFailKeyword(inner: FreePageLanePort, keyword: string): FreePage
     return inner
   }
   return {
-    generate: async (problemText, conversation, reportProgress) => {
+    generate: async (problemText, reportProgress) => {
       if (problemText.includes(keyword)) {
         return { ok: false, llmCalls: 0, reason: `题面含「${keyword}」，替身按旋钮演一道做不成的题`, failReason: 'NOT_SUPPORTED' }
       }
-      return inner.generate(problemText, conversation, reportProgress)
+      return inner.generate(problemText, reportProgress)
     },
   }
 }

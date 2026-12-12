@@ -11,6 +11,18 @@ export interface HistoryMessage {
   role: 'CHILD' | 'ASSISTANT'
   text: string
   stillStuck: boolean
+  /**
+   * 这一轮所讲的题（S35）：拍图题的转写，或指回之前某道题时的逐字摘录；没有题面的轮次不带。
+   * 只有孩子消息会有；带它的拍图轮在提示词里渲染成文字，后面的轮次才「看得见」图里的题。
+   */
+  problemText?: string | null
+  /** 这一轮孩子带了题图：没有转写时如实告诉模型只看到「发来一张题图」，不假装知道图里的内容。 */
+  hasImage?: boolean
+}
+
+/** 一条历史在预算里占多少字：正文 + 题面（转写或摘录的题也要占窗口）。 */
+function sizeOf(message: HistoryMessage): number {
+  return message.text.length + (message.problemText?.length ?? 0)
 }
 
 /**
@@ -22,18 +34,22 @@ export function budgetHistory(
   maxMessages = HISTORY_MAX_MESSAGES,
   maxChars = HISTORY_MAX_CHARS,
 ): HistoryMessage[] {
-  if (messages.length === 0) return []
+  if (messages.length === 0) {
+    return []
+  }
 
   // 本轮消息先占位：它多大都要在（孩子刚说的话被裁掉，回应必然答非所问）
   const newest = messages[messages.length - 1]!
   const selected: HistoryMessage[] = [newest]
-  let chars = newest.text.length
+  let chars = sizeOf(newest)
 
   for (let index = messages.length - 2; index >= 0; index -= 1) {
     const message = messages[index]!
-    if (selected.length >= maxMessages || chars + message.text.length > maxChars) break
+    if (selected.length >= maxMessages || chars + sizeOf(message) > maxChars) {
+      break
+    }
     selected.push(message)
-    chars += message.text.length
+    chars += sizeOf(message)
   }
   return selected.reverse()
 }

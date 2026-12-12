@@ -20,10 +20,9 @@ import { recordTutorTool, recordTutorTurn } from '@server/metrics'
 import { LlmObservationService } from './llm-observation.service'
 import { PrismaService } from '../prisma/prisma.module'
 import { type ChatMessage, Prisma } from '../generated/client'
-import { selectFractionLesson } from '../animation/fraction-lesson'
-import { extractAnimationTopic } from '../animation/animation-request'
-import { selectGeneralHorseLesson } from '../animation/general-horse-lesson'
-import { AnimationPipeline } from '../animation/animation-pipeline'
+import { budgetHistory } from './pipeline/context-budget'
+import { resolveAnimationProblem } from '../animation/animation-request'
+import { AnimationPipeline, type AnimationAbandoned } from '../animation/animation-pipeline'
 import { MediaService } from './media.service'
 import { REPLY_PIPELINE, type ReplyPipelinePort, type TutorReplyDraft } from './reply-pipeline.port'
 import { asEmotionLevel, parseDictationCard } from './tutor-view'
@@ -142,7 +141,6 @@ export class ReplyWorker implements OnModuleInit, OnModuleDestroy {
       }
       const recentHistory = await this.recentHistory(message)
       const lastDictationCard = await this.lastDictationCard(message.sessionId)
-      const childTexts = recentHistory.filter(turn => turn.role === 'CHILD').map(turn => turn.text)
       const draft = await runWithObservation(observationContext, async () => this.pipeline.generate({
         childId: message.childId,
         sessionId: message.sessionId,
@@ -163,8 +161,6 @@ export class ReplyWorker implements OnModuleInit, OnModuleDestroy {
         },
         recentHistory,
         lastDictationCard,
-        // 示例选择放在流水线里：要等分档确认这一轮要完整解法（按钮、独立动画句，或带着题面明确要求动画）。
-        resolveLesson: () => selectFractionLesson(childTexts) ?? selectGeneralHorseLesson(childTexts),
       }, async (field, value) => {
         const data = field === 'text' ? { replyPartialText: value } : { replyPartialSolution: value }
         const updated = await this.prisma.chatMessage.updateMany({
@@ -174,28 +170,21 @@ export class ReplyWorker implements OnModuleInit, OnModuleDestroy {
         if (!updated.count) throw new Error('回复领取已失效')
       }))
 
-      // 流水线只在安全分类后的解法轮次里选示例，选中的示例解法已经是 draft.fullSolution。
-      const lesson = draft.lesson ?? null
-      const conversation = recentHistory
-        .filter((item) => item.text.trim().length > 0)
-        .map((item) => ({ role: item.role, text: item.text.slice(0, 1000) }))
-      const latestChildText = [...conversation].reverse().find((item) => item.role === 'CHILD')?.text
+      // 兜底与模型共用历史预算，避免越过窗口捡到更早的题；空正文的拍图轮也有转写。
+      const animationProblem = draft.problemText ?? resolveAnimationProblem(budgetHistory(recentHistory))
       const shouldGenerateAnimation = draft.solutionRequested === true && !!draft.fullSolution && draft.intent === 'QUESTION'
-        && process.env.TUTOR_ANIMATION_DISABLED !== '1' && !!latestChildText
+        && process.env.TUTOR_ANIMATION_DISABLED !== '1' && animationProblem !== null
       const assistantId = await this.complete(message, draft, shouldGenerateAnimation, claimOwner)
       logger.info('[tutor] reply completed', messageId)
       recordTurnMetrics(draft, (Date.now() - claimedAtMs) / 1000)
       // 状态与解法在同一事务写入，前端不会在启动动画前错过等待状态。
-      if (shouldGenerateAnimation && latestChildText) {
-        // 动画只认题面：孩子明确要求用动画讲时，请求词不进画布、标题和指纹。
-        const animationProblem = lesson?.problem ?? extractAnimationTopic(latestChildText) ?? latestChildText
+      if (shouldGenerateAnimation && animationProblem !== null) {
         void runWithObservation(observationContext, () =>
           this.requestAnimation(
             assistantId,
             animationProblem,
-            lesson ? [] : conversation,
             (progress) => this.saveAnimationProgress(assistantId, progress),
-            // 自由页道（S23）用它查放量闸门：shadow 只落产物，allowlist 只在名单内出卡。
+            // 放量闸门用它判定：shadow 只落产物，allowlist 只在名单内出卡。
             { childId: message.childId },
           ))
       }
@@ -208,17 +197,17 @@ export class ReplyWorker implements OnModuleInit, OnModuleDestroy {
 
   /**
    * 生成动画并回写到回应消息的 animationRef；失败只记日志，绝不影响已送达的解法。
-   * 制作进度（拍板 #17）随报随存；无论成败，收尾都把进度清干净，不在出卡或「没做成」的消息上残留「第几步」。
+   * 制作进度（拍板 #17）随报随存：出卡时清掉；没做成时留着（S34），孩子要能看到是哪一步没通过。
    */
   private async requestAnimation(
     assistantMessageId: string,
     problemText: string,
-    conversation: { role: 'CHILD' | 'ASSISTANT'; text: string }[],
     reportProgress: (progress: TutorAnimationProgress) => Promise<void>,
     options?: { childId?: string },
   ): Promise<void> {
     try {
-      const result = await this.animation.generate(problemText, conversation, reportProgress, options)
+      // 模板下线后（S34）不再需要对话上下文：题面由调用方解析好，自由页道只看题面。
+      const result = await this.animation.generate(problemText, reportProgress, options)
       if (result.status === 'ABANDONED') {
         logger.warn('[tutor] animation abandoned', {
           assistantMessageId,
@@ -229,7 +218,12 @@ export class ReplyWorker implements OnModuleInit, OnModuleDestroy {
         })
         await this.prisma.chatMessage.update({
           where: { messageId: assistantMessageId },
-          data: { animationState: 'UNAVAILABLE', animationFailReason: result.failReason, animationProgress: Prisma.DbNull },
+          data: {
+            animationState: 'UNAVAILABLE',
+            animationFailReason: result.failReason,
+            // S34：没做成时步骤表留着——孩子要能看到是哪一步没通过，而不是只剩一句「没做成」。
+            animationFailDetail: this.failureDetailOf(result),
+          },
         })
         return
       }
@@ -246,6 +240,15 @@ export class ReplyWorker implements OnModuleInit, OnModuleDestroy {
       logger.warn('[tutor] animation generation failed', assistantMessageId, error)
       await this.markAnimationUnavailable(assistantMessageId)
     }
+  }
+
+  /**
+   * 哪一句原因能直接给孩子看（S34 拍板 #2）：只认道在 failDetail 里给出的那一句——目前只有
+   * 「模型判断这道题算不了」时给。其余失败没有这一句，孩子端用分类文案，不把报错原文端上去。
+   */
+  private failureDetailOf(result: AnimationAbandoned): string | null {
+    const detail = result.failDetail?.trim() ?? ''
+    return detail ? detail.slice(0, 120) : null
   }
 
   /**
@@ -267,19 +270,15 @@ export class ReplyWorker implements OnModuleInit, OnModuleDestroy {
 
   /**
    * 进度只写在这条解法还在制作的时候（拍板 #17）：动画已经收尾的消息，不会被晚到的一步改回「制作中」的样子。
-   * 字段逐个抄过去而不是整个对象塞进去：契约里的可选字段不带 undefined，落库的只有阶段码和个数。
+   * 字段逐个抄过去而不是整个对象塞进去（S34）：落库的只有步骤码、状态和个数，放不下答案数值。
    */
   private async saveAnimationProgress(assistantMessageId: string, progress: TutorAnimationProgress): Promise<void> {
-    const record: Record<string, string | number> = { phase: progress.phase }
-    if (progress.step !== undefined) {
-      record.step = progress.step
-    }
-    if (progress.plannedCuts !== undefined) {
-      record.plannedCuts = progress.plannedCuts
-    }
+    const steps = progress.steps.map((step) => (step.count === undefined
+      ? { key: step.key, status: step.status }
+      : { key: step.key, status: step.status, count: step.count }))
     await this.prisma.chatMessage.updateMany({
       where: { messageId: assistantMessageId, animationState: 'GENERATING' },
-      data: { animationProgress: record },
+      data: { animationProgress: { steps } },
     })
   }
 
@@ -320,17 +319,32 @@ export class ReplyWorker implements OnModuleInit, OnModuleDestroy {
     return null
   }
 
-  /** 最近若干轮原文（正序，含本轮）：先按倒序取窗口再反转，避免长会话全量拉取。 */
-  private async recentHistory(message: ChatMessage): Promise<{ role: 'CHILD' | 'ASSISTANT'; text: string; stillStuck: boolean }[]> {
+  /**
+   * 最近若干轮原文（正序，含本轮）：先按倒序取窗口再反转，避免长会话全量拉取。
+   * 带上题面与「有没有图」（S35）：拍图题的转写在后面几轮里就是那道题，模型和动画都靠它。
+   */
+  private async recentHistory(message: ChatMessage): Promise<{
+    role: 'CHILD' | 'ASSISTANT'
+    text: string
+    stillStuck: boolean
+    problemText: string | null
+    hasImage: boolean
+  }[]> {
     const rows = await this.prisma.chatMessage.findMany({
       where: { sessionId: message.sessionId, messageId: { lte: message.messageId } },
       orderBy: { messageId: 'desc' },
       take: HISTORY_WINDOW,
-      select: { role: true, text: true, stillStuck: true },
+      select: { role: true, text: true, stillStuck: true, problemText: true, imageRef: true },
     })
     return rows
       .reverse()
-      .map((row) => ({ role: row.role as 'CHILD' | 'ASSISTANT', text: row.text, stillStuck: row.stillStuck }))
+      .map((row) => ({
+        role: row.role as 'CHILD' | 'ASSISTANT',
+        text: row.text,
+        stillStuck: row.stillStuck,
+        problemText: row.problemText,
+        hasImage: row.imageRef !== null,
+      }))
   }
 
   /** 落回应 + 把孩子消息标成已完成，同一事务；情绪分档落在孩子消息上供评测与事件用。返回回应消息 ID。 */
@@ -388,6 +402,8 @@ export class ReplyWorker implements OnModuleInit, OnModuleDestroy {
           replyPartialSolution: null,
           emotionLevel: draft.emotionLevel,
           intent: draft.intent,
+          // 题面（S35）落在孩子消息上：之后几轮的历史与动画取题面都从这里读，不再靠句式穷举。
+          ...(draft.problemText ? { problemText: draft.problemText } : {}),
           claimedAt: null,
           claimOwner: null,
         },

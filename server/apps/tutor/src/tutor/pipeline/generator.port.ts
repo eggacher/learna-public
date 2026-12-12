@@ -6,6 +6,7 @@ import type { TutorClarificationOption, TutorEmotionLevel, WebSearchSourceView a
 import type { TutorIntent } from '../reply-pipeline.port'
 import type { ProjectionEvidence, MaterialEvidence, RetrievalEvidence } from './evidence'
 import type { DictationEvidence } from './tutor-pipeline'
+import type { HistoryMessage } from './context-budget'
 
 export const GENERATOR = Symbol('TUTOR_GENERATOR')
 
@@ -26,8 +27,13 @@ export interface TutorGeneratorInput {
     /** 已读出的题图字节：多模态生成直接看图用；null 表示没图或图没能读取 */
     image: { mimeType: string; base64: string } | null
   }
+  /**
+   * 要不要模型顺带写出题面（S35）：要完整解法的轮次（动画要用），或带图的提问 / 求助轮
+   * （把图里的题转写落库，之后的「还是不会」才有题面）。缺省不要；不给时输出里没有 problemText。
+   */
+  problemTextWanted?: boolean
   /** 按预算裁过的历史原文（含本轮），正序 */
-  history: { role: 'CHILD' | 'ASSISTANT'; text: string; stillStuck: boolean }[]
+  history: HistoryMessage[]
   retrieval: RetrievalEvidence | null
   /** 教辅证据（S13）：与错题证据并列的第二证据源；问教材内容时才有意义，取不到为 null */
   materials: MaterialEvidence | null
@@ -54,6 +60,11 @@ export interface TutorGeneratorOutput {
   webSearch?: { status: 'HIT' | 'NONE' | 'UNAVAILABLE' | 'NOT_CONFIGURED'; queries: string[]; sources: WebSourceView[] }
   /** 仅 stillStuck 时给；同一轮只给一次（拍板 #2） */
   fullSolution?: string
+  /**
+   * 本轮所讲的题的原文（S35，仅 problemTextWanted 时有）：带图是图里题目的转写，
+   * 题目在对话里是那一轮的逐字摘录，没有具体题目为 null。只是模型的自述，由流水线校验后才采用。
+   */
+  problemText?: string | null
   speakable?: boolean
   modelVersion: string
   /** 多命中候选卡片由流水线从检索证据得出，生成端不需要也不应该自己编 */

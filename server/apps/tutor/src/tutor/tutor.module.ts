@@ -24,14 +24,8 @@ import { logger } from '@server/log'
 import { SchedulerModule } from '@server/scheduler'
 import { LlmObservationService } from './llm-observation.service'
 import { AnimationPipeline } from '../animation/animation-pipeline'
-import { createAnimationProvidersFromEnv } from '../animation/pipeline/providers/create-from-env'
-import { ANIMATION_EXECUTOR } from '../animation/pipeline/executor.port'
-import { GENERAL_LANE } from '../animation/general/general-lane'
-import { createGeneralLaneFromEnv } from '../animation/general/create-lane-from-env'
 import { FREE_PAGE_GATE, createFreePageGateFromEnv, createFreePageLaneFromEnv } from '../animation/freepage/create-lane-from-env'
 import { FREE_PAGE_LANE } from '../animation/freepage/freepage-lane'
-import { ANIMATION_JUDGE } from '../animation/pipeline/judge.port'
-import { ANIMATION_PLANNER } from '../animation/pipeline/planner.port'
 import { PrismaModule } from '../prisma/prisma.module'
 import { StorageModule } from '../storage/storage.module'
 import { TutorFilesController } from '../storage/files.controller'
@@ -230,21 +224,7 @@ class HealthController {
       useFactory: () => createPipelineFromEnv(),
     },
     {
-      // S18 动画三端口：TUTOR_ANIMATION_PROVIDER=llm 走真实模型，缺省 fake 受控替身。
-      provide: ANIMATION_PLANNER,
-      useFactory: () => createAnimationProvidersFromEnv().planner,
-    },
-    {
-      provide: ANIMATION_EXECUTOR,
-      useFactory: () => createAnimationProvidersFromEnv().executor,
-    },
-    {
-      // 通用道默认关闭：没设 TUTOR_GENERAL_ANIMATION 时这里是 null，管线行为不变。
-      provide: GENERAL_LANE,
-      useFactory: () => createGeneralLaneFromEnv(),
-    },
-    {
-      // 自由页道（S23）默认关闭：TUTOR_FREE_PAGE_ANIMATION=off（缺省）时这里是 null，管线行为不变。
+      // 动画只剩自由页一道（S34）：TUTOR_FREE_PAGE_ANIMATION=off（缺省）时这里是 null，不出动画。
       provide: FREE_PAGE_LANE,
       useFactory: (artifacts: ArtifactStore) => createFreePageLaneFromEnv(process.env, artifacts),
       inject: [ARTIFACT_STORE],
@@ -253,10 +233,6 @@ class HealthController {
       // 放量闸门与道同开同关（同一批 TUTOR_FREE_PAGE_* 开关）：shadow/allowlist/all 的可见性差异在这。
       provide: FREE_PAGE_GATE,
       useFactory: () => createFreePageGateFromEnv(),
-    },
-    {
-      provide: ANIMATION_JUDGE,
-      useFactory: () => createAnimationProvidersFromEnv().judge,
     },
   ],
   controllers: [TutorController, TutorFilesController, TutorInternalController, HealthController],

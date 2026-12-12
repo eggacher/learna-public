@@ -8,8 +8,10 @@ import type {
   DictationWordCard,
   TutorAnimationCard,
   TutorAnimationFailReason,
-  TutorAnimationPhase,
   TutorAnimationProgress,
+  TutorAnimationStep,
+  TutorAnimationStepKey,
+  TutorAnimationStepStatus,
   TutorClarificationOption,
   TutorEmotionLevel,
   TutorIntent,
@@ -84,13 +86,15 @@ export function toMessageView(
   return view
 }
 
-const ANIMATION_PHASES: readonly unknown[] = ['READING', 'PLANNING', 'ACTING', 'RETRYING']
-const ANIMATION_FAIL_REASONS: readonly unknown[] = ['NOT_SUPPORTED', 'PROBLEM_UNCLEAR', 'ATTEMPTS_EXHAUSTED', 'UNAVAILABLE']
+const ANIMATION_STEP_KEYS: readonly unknown[] = ['SOLVE', 'WRITE', 'RENDER', 'CHECK']
+const ANIMATION_STEP_STATUSES: readonly unknown[] = ['RUNNING', 'DONE', 'FAILED']
+const ANIMATION_FAIL_REASONS: readonly unknown[] = ['NOT_SUPPORTED', 'PROBLEM_UNCLEAR', 'UNSOLVABLE', 'SOLVE_MISMATCH', 'ATTEMPTS_EXHAUSTED', 'UNAVAILABLE']
 
 /**
  * 动画的三个字段一起定（拍板 #13/#17）。
  * 超时可能是进程中断，也可能是后台仍在处理；只报告未知，不伪称失败。
- * 进度只在「还在制作」时给：已经标成未知了还报「第几步」，等于和孩子说还在做。
+ * 进度在「还在制作」和「没做成」时给：后者要显示哪一步没通过。已经标成未知了还报步骤，
+ * 等于和孩子说还在做，所以 UNKNOWN 不带。
  */
 function attachAnimationState(view: TutorMessageView, row: ChatMessage, animationCard: TutorAnimationCard | null): void {
   if (row.animationState === 'GENERATING') {
@@ -107,18 +111,45 @@ function attachAnimationState(view: TutorMessageView, row: ChatMessage, animatio
     view.animationState = 'UNAVAILABLE'
     const failReason = asAnimationFailReason(row.animationFailReason)
     if (failReason) view.animationFailReason = failReason
+    // S34：没做成时步骤表保留下来，孩子能看到是哪一步没通过；再附上能直接给他看的那一句原因。
+    const progress = parseAnimationProgress(row.animationProgress)
+    if (progress) view.animationProgress = progress
+    if (typeof row.animationFailDetail === 'string' && row.animationFailDetail.trim()) {
+      view.animationFailDetail = row.animationFailDetail.trim()
+    }
   }
 }
 
-/** 进度列只认阶段码和正整数个数：形状不符就当没有，坏数据不进孩子端。 */
+/**
+ * 进度列只认步骤码、状态和正整数个数：形状不符就当没有，坏数据不进孩子端。
+ * S34 之前的历史行是 `{ phase }` 形状，解析不出步骤列表时按「没有进度」处理，
+ * 前端回退到通用文案，不把旧结构硬塞进新契约。
+ */
 export function parseAnimationProgress(raw: unknown): TutorAnimationProgress | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
   const data = raw as Record<string, unknown>
-  if (!ANIMATION_PHASES.includes(data.phase)) return null
-  const progress: TutorAnimationProgress = { phase: data.phase as TutorAnimationPhase }
-  if (isPositiveInteger(data.step)) progress.step = data.step
-  if (isPositiveInteger(data.plannedCuts)) progress.plannedCuts = data.plannedCuts
-  return progress
+  if (!Array.isArray(data.steps) || data.steps.length === 0) {
+    return null
+  }
+  const steps: TutorAnimationStep[] = []
+  for (const entry of data.steps) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      return null
+    }
+    const record = entry as Record<string, unknown>
+    if (!ANIMATION_STEP_KEYS.includes(record.key) || !ANIMATION_STEP_STATUSES.includes(record.status)) {
+      return null
+    }
+    const step: TutorAnimationStep = {
+      key: record.key as TutorAnimationStepKey,
+      status: record.status as TutorAnimationStepStatus,
+    }
+    if (isPositiveInteger(record.count)) {
+      step.count = record.count
+    }
+    steps.push(step)
+  }
+  return { steps }
 }
 
 /** 原因分类是后来加的列：历史消息和库里出现别的值一律当「没有分类」，前端用通用文案。 */

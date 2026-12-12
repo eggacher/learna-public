@@ -14,6 +14,9 @@ export interface FreePageAnswer {
   visualizable?: boolean
   reason?: string
   truncated?: boolean
+  /** 写页面这一跳的软失败（没返回内容/被截断/不是完整 JSON）：按一条问题退回重写。 */
+  writeFailed?: boolean
+  writeFailure?: string
   title?: string
   html?: string
   facts?: {
@@ -60,6 +63,10 @@ export function shapeChecks(answer: unknown): string[] {
     return ['返回的不是 JSON 对象']
   }
   const record = answer as FreePageAnswer
+  if (record.writeFailed === true) {
+    const note = typeof record.writeFailure === 'string' && record.writeFailure ? record.writeFailure : '模型没有返回可用内容'
+    return [`这次没能拿到页面：${note}。请重新写一版完整页面，整页控制在 1.2 万字符以内`]
+  }
   if (record.truncated === true) {
     return ['上一版输出太长，被截断了，没有收到完整页面。请写得更紧凑：样式从简、去掉重复和多余元素，整页控制在 1.2 万字符以内']
   }

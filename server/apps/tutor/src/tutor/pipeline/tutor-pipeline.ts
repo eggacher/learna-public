@@ -28,6 +28,7 @@ import type { PhotoDictationPort } from './photo-dictation.port'
 import { createDictationTool, type DictationToolResult, type DictationUnavailableReason } from './dictation-tool'
 import { extractDictationKind } from './dictation-rules'
 import type { MaterialEvidence, ProjectionEvidence, RetrievalEvidence, RetrievalHit } from './evidence'
+import { validateProblemText } from './problem-text'
 import { SEVERE_EMOTION_RESPONSE, SEVERE_TEMPLATE_VERSION } from './severe-template'
 import { earlyTurnTrace, toolTraceOf, withEvidence } from './turn-trace'
 import type { MaterialSearchResponse } from '@learna/contracts'
@@ -157,12 +158,12 @@ export function createTutorPipeline(deps: TutorPipelineDeps): ReplyPipelinePort 
           ? await loadProjection(deps.projection, input.childId)
           : null
 
-      // 确定性示例：安全分类之后才选。先展示算核解法，不依赖模型另算同一题。
-      const lesson = wantsSolution && emotionSafe && classification.intent === 'QUESTION'
-        ? input.resolveLesson?.() ?? null
-        : null
-      if (lesson && onPartial) await onPartial('fullSolution', lesson.solution)
-      // ③ 生成（历史按预算裁剪）。有示例时模型另写的解法不展示，承接语照常流式输出。
+      // 题面（S35）：要完整解法的轮次（动画要用），以及带图的提问 / 求助轮（把图里的题转写落库，
+      // 之后的「还是不会」才有题面）。听写照片不转写，其他轮次不需要模型多写这一项。
+      const imageReadable = Boolean(input.message.image)
+      const problemTextWanted = wantsSolution
+        || (imageReadable && (classification.intent === 'QUESTION' || classification.intent === 'TASK_HELP'))
+      // ③ 生成（历史按预算裁剪）。S34 起不再有确定性示例：模板下线后，解法一律由模型按题面写。
       const generated = await deps.generator.generate({
         intent: classification.intent,
         emotionLevel: classification.emotionLevel,
@@ -185,11 +186,18 @@ export function createTutorPipeline(deps: TutorPipelineDeps): ReplyPipelinePort 
         projection,
         // 联网查资料：搜索发生在模型调用内部（DeepSeek 联网工具），流水线只决定开不开
         webLookup: classification.intent === 'WEB_LOOKUP',
-      }, lesson && onPartial
-        ? async (field, value) => {
-          if (field === 'text') await onPartial(field, value)
-        }
-        : onPartial)
+        problemTextWanted,
+      }, onPartial)
+
+      // 模型给的题面只是自述（S35）：由程序校验来历，不通过就丢弃，由取题面的正则兜底。
+      const problem = problemTextWanted
+        ? validateProblemText({
+          candidate: generated.problemText,
+          ownText: input.message.text,
+          history,
+          imageReadable,
+        })
+        : { problemText: null, source: 'NONE' as const }
 
       return {
         text: probedWordCard ? appendAskAboutWordList(generated.text) : generated.text,
@@ -205,12 +213,9 @@ export function createTutorPipeline(deps: TutorPipelineDeps): ReplyPipelinePort 
         ...(generated.webSearch && generated.webSearch.status === 'HIT'
           ? { webSources: { query: generated.webSearch.queries.join('；'), sources: generated.webSearch.sources } }
           : {}),
-        ...(lesson
-          ? { lesson, fullSolution: lesson.solution }
-          : generated.fullSolution
-            ? { fullSolution: generated.fullSolution }
-            : {}),
+        ...(generated.fullSolution ? { fullSolution: generated.fullSolution } : {}),
         ...(wantsSolution ? { solutionRequested: true } : {}),
+        ...(problem.problemText ? { problemText: problem.problemText } : {}),
         speakable: generated.speakable ?? true,
         emotionLevel: classification.emotionLevel,
         intent: classification.intent,
@@ -225,7 +230,9 @@ export function createTutorPipeline(deps: TutorPipelineDeps): ReplyPipelinePort 
             webSearch: generated.webSearch?.status ?? null,
           },
           photoProbe: photoOnlyImage ? (probedWordCard ? 'CARD' : 'NO_CARD') : 'SKIPPED',
-          lesson: Boolean(lesson),
+          // 确定性示例已随模板下线（S34），这个观测位保留形状、恒为 false。
+          lesson: false,
+          problemSource: problem.source,
         },
       }
     },

@@ -212,17 +212,6 @@ describe('S23 步 2 自由页产物仓', () => {
     expect(snapshot.contentType).toBe('text/html')
   })
 
-  it('自由页查询 > findReadyByFingerprint 命中就绪自由页，未就绪返回 null', async () => {
-    const { store } = makeStore()
-    expect(await store.findReadyByFingerprint('fp-free-7')).toBeNull()
-    const claim = await store.claimOrCreate('fp-free-7', 'free-page', 'free-page')
-    expect(await store.findReadyByFingerprint('fp-free-7')).toBeNull()
-    await store.markReadyFreePage(claim.artifact.artifactId, 'fp-free-7', '<html>快照</html>', freePagePage())
-    const ready = await store.findReadyByFingerprint('fp-free-7')
-    expect(ready?.status).toBe('READY')
-    expect(ready?.kind).toBe('free-page')
-  })
-
   it('自由页查询 > findReadyById 对自由页放行（不被 auto 空画布护栏拦截）', async () => {
     const { store } = makeStore()
     const claim = await store.claimOrCreate('fp-free-8', 'free-page', 'free-page')
@@ -231,22 +220,13 @@ describe('S23 步 2 自由页产物仓', () => {
     expect(found?.artifactId).toBe(claim.artifact.artifactId)
   })
 
-  it('旧数据不受影响 > 缺省 kind=scene，场景 markReady 不写自由页字段', async () => {
+  it('旧数据不受影响 > 认领缺省仍是 scene，S34 后没有生产者再写场景脚本', async () => {
     const { store } = makeStore()
-    // 不传 kind（模拟旧调用方/旧行为）：落 scene，自由页字段保持空
+    // 不传 kind（模拟旧调用方/旧行为）：落 scene。模板下线后不再有人写 scene 产物，
+    // 这里只钉住「默认值没变」，历史行照旧能被读出来。
     const claim = await store.claimOrCreate('fp-scene-1', 'chicken-rabbit')
     expect(claim.artifact.kind).toBe('scene')
-    const ready = await store.markReady(claim.artifact.artifactId, 'fp-scene-1', {
-      version: 1,
-      meta: { model: 'chicken-rabbit', title: '鸡兔同笼', problemText: '题面', stages: [] },
-      params: {},
-      figures: [],
-      interactions: [],
-      stages: [],
-    }, 'chicken-rabbit-v1')
-    expect(ready.status).toBe('READY')
-    expect(ready.pageSource).toBeNull()
-    expect(ready.pageMeta).toBeNull()
-    expect(ready.checkReport).toBeNull()
+    const found = await store.findReadyById(claim.artifact.artifactId)
+    expect(found).toBeNull()
   })
 })

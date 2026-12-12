@@ -62,47 +62,20 @@ function parseBounded(text: string): ExprNode {
   return parseExpr(source)
 }
 
-/** 每个字面数字都与题面完整数字按分数值匹配，不能靠子串。 */
-export function numbersInProblem(problem: string): Frac[] {
-  const source = problem.normalize('NFKC')
-  if (source.length > 20_000) {
-    return []
-  }
-  const values = [...source.matchAll(/(?<![\d.])\d+(?:\.\d+)?(?![\d.])/g)]
-    .filter((match) => match[0].replace('.', '').length <= MAX_DIGITS)
-    .map((match) => fr(match[0]))
-  // 题面分数与小数按同一数值匹配，同时保留分子和分母供表达式使用。
-  for (const match of source.matchAll(/(?<![\d.])(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)(?![\d.])/g)) {
-    if (match[1].replace('.', '').length > MAX_DIGITS || match[2].replace('.', '').length > MAX_DIGITS) {
-      continue
-    }
-    const denominator = fr(match[2])
-    if (!isZero(denominator)) {
-      values.push(fr(match[1]).div(denominator))
-    }
-  }
-  return values
-}
-
-/** 算式和答案走同一个精确求值器；仅算式需要核对数字来源。 */
-export function evaluateExact(text: string, permittedNumbers?: Frac[]): ExactNumber {
+/**
+ * 算式和答案走同一个精确求值器。
+ * S34 起算式里的数字不再要求来自题面（解法常要用到鸡 2 只脚、1 米 = 100 厘米这类常识数），
+ * 防线改为「算式结果精确等于答案」，这里只留输入与计算规模的上限。
+ */
+export function evaluateExact(text: string): ExactNumber {
   const tree = parseBounded(text.normalize('NFKC'))
   let count = 0
-  let hasProblemNumber = false
-  const visit = (node: ExprNode, depth: number, exponent = false): ExactNumber => {
+  const visit = (node: ExprNode, depth: number): ExactNumber => {
     count += 1
     if (count > MAX_NODES || depth > MAX_DEPTH) {
       throw new Error('表达式超过复杂度上限')
     }
     if (node.t === 'num') {
-      const allowedExponent = exponent && (node.v.eq(fr(2)) || node.v.eq(fr(3)))
-      const matchesProblem = permittedNumbers?.some((value) => value.eq(node.v)) ?? false
-      if (permittedNumbers && !allowedExponent && !matchesProblem) {
-        throw new Error('算式含题面外数字')
-      }
-      if (matchesProblem && !exponent) {
-        hasProblemNumber = true
-      }
       return { rational: node.v, pi: fr(0) }
     }
     if (node.t === 'var') {
@@ -132,7 +105,7 @@ export function evaluateExact(text: string, permittedNumbers?: Frac[]): ExactNum
       throw new Error('仅支持字面量指数')
     }
     const base = visit(node.args[0], depth + 1)
-    const power = visit(node.args[1], depth + 1, true)
+    const power = visit(node.args[1], depth + 1)
     if (!isZero(power.pi) || power.rational.d !== 1n || power.rational.n < 0n || power.rational.n > 12n) {
       throw new Error('指数不受支持')
     }
@@ -142,11 +115,7 @@ export function evaluateExact(text: string, permittedNumbers?: Frac[]): ExactNum
     }
     return result
   }
-  const result = visit(tree, 0)
-  if (permittedNumbers && !hasProblemNumber) {
-    throw new Error('算式没有使用题面数字')
-  }
-  return result
+  return visit(tree, 0)
 }
 
 export function equalExact(left: ExactNumber, right: ExactNumber): boolean {

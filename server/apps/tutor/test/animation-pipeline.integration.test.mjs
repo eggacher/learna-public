@@ -1,11 +1,15 @@
 /**
- * S18 B 小步集成验收（fake 档，走真实 gateway 链路）：
- * 「还是不会」触发动画卡后补、指纹缓存全网一份、解法永不为动画等待。
+ * 讲解动画集成验收（fake 档，走真实 gateway 链路）。
  *
- * 动画质量不在集成里验（模板/算核/编排器各有单测），这里验：
- * 触发条件、卡片到达时机、缓存命中、普通消息不触发。
+ * S34 起动画只走自由页一道，这里验的是链路层面的纪律：解法先到、卡后补、
+ * 同题全网一份、普通提问不触发、旧版空画布不再出卡、客户端能力准入；
+ * 以及 S34 的制作步骤表与没做成的原因——道报的步骤和给孩子看的那句话，要真的落到库、带到孩子端。
+ * 动画内容质量不在集成里验（自由页道有自己的单测）。
  */
 import { describe, expect, it } from 'vitest'
+import { FAKE_PAGE_MISMATCH_MARK, FAKE_SOLVE_MISMATCH_MARK, FAKE_UNSOLVABLE_MARK } from '../src/animation/freepage/fake-marks.js'
+import { freePageFingerprint } from '../src/animation/freepage/freepage-lane.js'
+import { FAKE_FABRICATED_PROBLEM_MARK, FAKE_IMAGE_TRANSCRIPT, FAKE_MISSING_PROBLEM_MARK } from '../src/tutor/pipeline/providers/fake-generator.js'
 import {
   createSession,
   gateway,
@@ -15,10 +19,10 @@ import {
   request,
   sendMessage,
   tutorDb,
+  uploadImage,
   waitForReply,
 } from './support.mjs'
 
-const CHICKEN_TEXT = '鸡兔同笼，共有 6 个头，20 只脚，鸡兔各有几只？'
 const AUTO_TEXT = '小明有 8 颗糖，分给同学后还剩 3 颗，分出去了几颗？'
 
 const setup = async (nickname) => {
@@ -35,19 +39,6 @@ const askThenStillStuck = async ({ token, childId, sessionId }, problemText) => 
   await waitForReply(token, childId, sessionId)
   const stuck = await sendMessage(token, childId, sessionId, { stillStuck: true })
   expect(stuck.status).toBe(201)
-}
-
-/** 轮询到回应消息带上动画卡（READY 后补语义）；超时返回最后一页供断言。 */
-const waitForCard = async (token, childId, sessionId, timeoutMs = 30_000) => {
-  const startedAt = Date.now()
-  let page = null
-  for (;;) {
-    page = await listMessages(token, childId, sessionId)
-    const card = page.body.items.find((item) => item.role === 'ASSISTANT' && item.animationCard)
-    if (card) return { page: page.body, card: card.animationCard }
-    if (Date.now() - startedAt > timeoutMs) return { page: page.body, card: null }
-    await new Promise((resolve) => setTimeout(resolve, 300))
-  }
 }
 
 /** 轮询到回应落库且动画进入终态：出卡（READY）或明确不可用（UNAVAILABLE）；超时返回最后一条回应供断言。 */
@@ -74,316 +65,7 @@ const waitForLatestCard = async (token, childId, sessionId, timeoutMs = 30_000) 
   }
 }
 
-describe('S18 动画卡后补（拍板 #13 方案 B）', () => {
-  it('还是不会的鸡兔题：解法先落，动画卡后补，卡地址可拉到 HTML', async () => {
-    const { token, childId, sessionId } = await setup('动画模板题')
-
-    await askThenStillStuck({ token, childId, sessionId }, CHICKEN_TEXT)
-
-    // 解法先达：「还是不会」的回应（最后一条 ASSISTANT）带完整解法，不等动画
-    const reply = await waitForReply(token, childId, sessionId)
-    const assistants = reply.items.filter((item) => item.role === 'ASSISTANT')
-    const solutionReply = assistants[assistants.length - 1]
-    expect(solutionReply.fullSolution).toBeTruthy()
-    // 场景 2：引导轮次（第一轮回应）永不出动画卡（拍板 #3）
-    expect(assistants[0].animationCard).toBeUndefined()
-
-    const { card } = await waitForCard(token, childId, sessionId)
-    expect(card).not.toBeNull()
-    expect(card.model).toBe('chicken-rabbit')
-    expect(card.title).toContain('鸡兔同笼')
-    expect(card.stageCount).toBeGreaterThan(0)
-    expect(card.url).toContain('sig=')
-
-    const html = await fetch(card.url)
-    expect(html.status).toBe(200)
-    const markup = await html.text()
-    expect(markup).toContain('<svg')
-    // 场景 6：WebView 安全面 = 产物零外链（打样口径，https?:// 不得出现）
-    expect(/https?:\/\//.test(markup)).toBe(false)
-
-    // 场景 6：过期可恢复——每次拉消息都现签，exp 应在未来（过期后重拉自然换新地址）
-    const repaged = await listMessages(token, childId, sessionId)
-    const refreshed = repaged.body.items.find((item) => item.messageId === solutionReply.messageId)
-    const expiresAt = Number(refreshed?.animationCard?.url.match(/exp=(\d+)/)?.[1])
-    expect(expiresAt * 1000).toBeGreaterThan(Date.now() - 5000)
-  })
-
-  it('动画状态随同一条解法返回，失败及过期等待不再一直制作中', async () => {
-    const session = await setup('动画等待状态')
-    await askThenStillStuck(session, CHICKEN_TEXT)
-    const reply = await waitForReply(session.token, session.childId, session.sessionId)
-    const solution = reply.items.filter(item => item.role === 'ASSISTANT').at(-1)
-    await waitForCard(session.token, session.childId, session.sessionId)
-    const readState = async () => (await listMessages(session.token, session.childId, session.sessionId)).body.items
-      .find(item => item.messageId === solution.messageId)
-    await tutorDb.chatMessage.update({ where: { messageId: solution.messageId }, data: { animationState: 'GENERATING', animationRef: null } })
-    expect((await readState()).animationState).toBe('GENERATING')
-    await tutorDb.chatMessage.update({ where: { messageId: solution.messageId }, data: { animationState: 'UNAVAILABLE' } })
-    expect((await readState()).animationState).toBe('UNAVAILABLE')
-    await tutorDb.chatMessage.update({ where: { messageId: solution.messageId }, data: { animationState: 'GENERATING', createdAt: new Date(Date.now() - 11 * 60_000) } })
-    expect((await readState()).animationState).toBe('UNKNOWN')
-  })
-
-  it('将军饮马原话及明确要求动画：同侧示例文字和动画一致', async () => {
-    const session = await setup('将军饮马真机原话')
-    const first = await sendMessage(session.token, session.childId, session.sessionId, { text: '你好，给我讲讲将军饮马的问题' })
-    expect(first.status).toBe(201)
-    await waitForReply(session.token, session.childId, session.sessionId)
-    const request = await sendMessage(session.token, session.childId, session.sessionId, { text: '用个动画给我讲讲吧' })
-    expect(request.status).toBe(201)
-    const { page, card } = await waitForCard(session.token, session.childId, session.sessionId)
-    const sent = page.items.find(item => item.messageId === request.body.messageId)
-    const solution = page.items.find(item => item.animationCard)
-    expect(sent?.stillStuck).toBe(true)
-    expect(sent?.text).toBe('')
-    expect(card?.model).toBe('general-horse')
-    expect(card?.title).toContain('示例')
-    expect(solution?.fullSolution).toContain('A、B 都画在河的同一侧')
-    expect(solution?.fullSolution).not.toContain('河下方画 B')
-  })
-
-  it('明说要看动画（拍板 #15）：首轮直接出示例解法和动画卡，不多一轮引导', async () => {
-    const session = await setup('明说看动画')
-    const request = '用动画给我讲解下将军饮马问题'
-    const sent = await sendMessage(session.token, session.childId, session.sessionId, { text: request })
-    expect(sent.status).toBe(201)
-
-    const { page, card } = await waitForCard(session.token, session.childId, session.sessionId)
-    const children = page.items.filter((item) => item.role === 'CHILD')
-    const assistants = page.items.filter((item) => item.role === 'ASSISTANT')
-    // 一轮就到位。带题面的句子入口不改写：原话保留、不算固定载荷，由分档认定它要动画
-    expect(children).toHaveLength(1)
-    expect(assistants).toHaveLength(1)
-    expect(children[0]).toMatchObject({ stillStuck: false, text: request })
-    expect(card?.model).toBe('general-horse')
-    expect(card?.title).toContain('示例')
-    expect(assistants[0].fullSolution).toContain('A、B 都画在河的同一侧')
-  })
-
-  it('题面在上一轮，本轮只说「这道题能不能用动画讲解」：沿用上一轮的题出示例卡', async () => {
-    const session = await setup('动画指回上一轮')
-    await sendMessage(session.token, session.childId, session.sessionId, { text: '你好，给我讲讲将军饮马的问题' })
-    await waitForReply(session.token, session.childId, session.sessionId)
-    const sent = await sendMessage(session.token, session.childId, session.sessionId, { text: '这道题能不能用动画讲解一下' })
-    expect(sent.status).toBe(201)
-
-    const { page, card } = await waitForCard(session.token, session.childId, session.sessionId)
-    expect(card?.model).toBe('general-horse')
-    expect(card?.title).toContain('示例')
-    expect(page.items.find((item) => item.animationCard)?.fullSolution).toContain('A、B 都画在河的同一侧')
-  })
-
-  it('题面在前、动画请求词连写在句尾：同样首轮直接出解法和动画卡', async () => {
-    const session = await setup('明说看动画题面在前')
-    const sent = await sendMessage(session.token, session.childId, session.sessionId, { text: '将军饮马能用动画讲吗' })
-    expect(sent.status).toBe(201)
-
-    const { page, card } = await waitForCard(session.token, session.childId, session.sessionId)
-    expect(page.items.filter((item) => item.role === 'ASSISTANT')).toHaveLength(1)
-    expect(page.items.find((item) => item.role === 'CHILD')).toMatchObject({ stillStuck: false, text: '将军饮马能用动画讲吗' })
-    expect(card?.model).toBe('general-horse')
-    expect(card?.title).toContain('示例')
-  })
-
-  it('照真机对话回放：「我想看动画的解法」沿用上一轮的题面；带「那」的说法当轮出卡', async () => {
-    const session = await setup('动画真机对话回放')
-    const sendText = async (text) => {
-      const sent = await sendMessage(session.token, session.childId, session.sessionId, { text })
-      expect(sent.status).toBe(201)
-      return sent.body.messageId
-    }
-
-    // 第一句只是普通提问：只引导，不触发动画
-    await sendText('给我用电话讲解下初一数学裂解问题')
-    const guidance = await waitForReply(session.token, session.childId, session.sessionId)
-    expect(guidance.items.filter((item) => item.role === 'ASSISTANT').at(-1).animationState).toBeUndefined()
-
-    // 第二句只说要动画：入口转成固定载荷，题面沿用上一轮，出裂项示例卡
-    const animationOnly = await sendText('我想看动画的解法')
-    const fraction = await waitForLatestCard(session.token, session.childId, session.sessionId)
-    expect(fraction.page.items.find((item) => item.messageId === animationOnly)).toMatchObject({ stillStuck: true, text: '' })
-    expect(fraction.card?.model).toBe('fraction-telescope')
-    expect(fraction.card?.title).toContain('示例')
-    expect(fraction.reply.fullSolution).toContain('示例：计算 1/(2×3) + 1/(3×4)')
-
-    // 第三句既带连接词又带题面：入口不改写，分档认定要动画，当轮出将军饮马示例卡
-    const withConnector = await sendText('那用动画给我讲解下将军饮马？')
-    const horse = await waitForLatestCard(session.token, session.childId, session.sessionId)
-    expect(horse.page.items.find((item) => item.messageId === withConnector)).toMatchObject({
-      stillStuck: false,
-      text: '那用动画给我讲解下将军饮马？',
-    })
-    expect(horse.card?.model).toBe('general-horse')
-    expect(horse.reply.fullSolution).toContain('A、B 都画在河的同一侧')
-  })
-
-  it('明说要看动画的具体题：首轮出解法和这道题的动画卡，请求词不进题面', async () => {
-    const session = await setup('明说看动画具体题')
-    const sent = await sendMessage(session.token, session.childId, session.sessionId, { text: `用动画讲讲${CHICKEN_TEXT}` })
-    expect(sent.status).toBe(201)
-
-    const { page, card } = await waitForCard(session.token, session.childId, session.sessionId)
-    expect(page.items.filter((item) => item.role === 'ASSISTANT')).toHaveLength(1)
-    expect(card?.model).toBe('chicken-rabbit')
-    // 动画只认题面：与「发题 → 还是不会」那条路径共用同一份产物
-    const rows = await tutorDb.$queryRawUnsafe(
-      `SELECT count(*)::int AS n FROM tutor."AnimationArtifact"
-       WHERE model = 'chicken-rabbit' AND "sceneScript"->'meta'->>'problemText' = $1`,
-      CHICKEN_TEXT,
-    )
-    expect(rows[0].n).toBe(1)
-  })
-
-  it('没有明说动画：首轮只引导；乙档拦截不对应题面的替身卡但保留解法', async () => {
-    const session = await setup('未明说动画')
-    const specific = '将军饮马：A 距河 3 米，B 距河 4 米，A、B 在河同侧，怎么走最短？'
-
-    await sendMessage(session.token, session.childId, session.sessionId, { text: specific })
-    const guidance = await waitForReply(session.token, session.childId, session.sessionId)
-    const firstReply = guidance.items.filter((item) => item.role === 'ASSISTANT').at(-1)
-    expect(guidance.items.find((item) => item.role === 'CHILD').stillStuck).toBe(false)
-    expect(firstReply.fullSolution).toBeUndefined()
-    // 场景 2：引导轮次（第一轮回应）永不出动画卡（拍板 #3）
-    expect(firstReply.animationCard).toBeUndefined()
-
-    await sendMessage(session.token, session.childId, session.sessionId, { stillStuck: true })
-    const solution = await waitForAnimationOutcome(session.token, session.childId, session.sessionId, 60_000)
-    // 替身给出的梯形算式含题面外数字；乙档拦卡但保留解法。
-    expect(solution.fullSolution).toBeTruthy()
-    expect(solution.animationCard).toBeUndefined()
-    expect(solution.animationState).toBe('UNAVAILABLE')
-  })
-
-  it('分数裂项具体算式：生成有可绘制标签的分幕卡', async () => {
-    const { token, childId, sessionId } = await setup('分数裂项动画')
-    await askThenStillStuck({ token, childId, sessionId }, '计算 1/(2×3) + 1/(3×4)')
-    const { card } = await waitForCard(token, childId, sessionId)
-    expect(card?.model).toBe('fraction-telescope')
-    expect(card?.stageCount).toBe(4)
-    const response = await fetch(card.url)
-    expect(response.status).toBe(200)
-    const html = await response.text()
-    expect(html).toContain('相消后：1/2 − 1/4 = 1/4')
-    expect(html).toContain('第一项：1/2 − 1/3')
-    const board = html.split('<div id="fraction-board">')[1]?.split('<div class="drag-hint"')[0]
-    expect(board).toContain('class="mfrac"')
-    expect(board?.match(/class="opposite"/g)).toHaveLength(2)
-    expect(html).toContain('data:font/woff2;base64,')
-    expect(html).not.toMatch(/https?:\/\/|url\(fonts\//)
-  })
-
-  it('真机原话：无原式时文字与动画讲同一个裂项示例', async () => {
-    const { token, childId, sessionId } = await setup('文字动画共题')
-    await askThenStillStuck({ token, childId, sessionId }, '给我讲讲初一数学分数的裂解')
-    const { page, card } = await waitForCard(token, childId, sessionId)
-    expect(card?.title).toContain('示例')
-    expect(card?.model).toBe('fraction-telescope')
-    expect(page.items.find(item => item.animationCard)?.fullSolution).toContain('示例：计算 1/(2×3) + 1/(3×4)')
-  })
-
-  it('同题全网一份：第二个孩子再问，产物不重生成', async () => {
-    const first = await setup('动画缓存甲')
-    await askThenStillStuck(first, CHICKEN_TEXT)
-    await waitForCard(first.token, first.childId, first.sessionId)
-
-    const second = await setup('动画缓存乙')
-    await askThenStillStuck(second, CHICKEN_TEXT)
-    const { card } = await waitForCard(second.token, second.childId, second.sessionId)
-    expect(card).not.toBeNull()
-
-    // 指纹内容寻址：同题文本只允许一行产物
-    const rows = await tutorDb.$queryRawUnsafe(
-      `SELECT fingerprint, count(*)::int AS n FROM tutor."AnimationArtifact"
-       WHERE model = 'chicken-rabbit' AND "sceneScript"->'meta'->>'problemText' = $1
-       GROUP BY fingerprint`,
-      CHICKEN_TEXT,
-    )
-    expect(rows).toHaveLength(1)
-    expect(rows[0].n).toBe(1)
-  })
-
-  it('ABANDONED 产物：消息永不出卡（场景 3/7，写库造数）', async () => {
-    const { token, childId, sessionId } = await setup('动画弃用')
-
-    await askThenStillStuck({ token, childId, sessionId }, CHICKEN_TEXT)
-    const reply = await waitForReply(token, childId, sessionId)
-    const assistants = reply.items.filter((item) => item.role === 'ASSISTANT')
-    const solutionReply = assistants[assistants.length - 1]
-    // 先确认此刻没卡（比如指纹缓存还没就绪），再把消息指到一个 ABANDONED 产物
-    const abandoned = await tutorDb.animationArtifact.create({
-      data: {
-        artifactId: `abandoned-${Date.now()}`,
-        fingerprint: `abandoned-fp-${Date.now()}`,
-        model: 'chicken-rabbit',
-        sceneScript: {},
-        ossKey: 'animation/abandoned.html',
-        status: 'ABANDONED',
-        verifyIssues: ['预算耗尽'],
-      },
-    })
-    await tutorDb.chatMessage.update({
-      where: { messageId: solutionReply.messageId },
-      data: { animationRef: abandoned.artifactId },
-    })
-    const repaged = await listMessages(token, childId, sessionId)
-    const refreshed = repaged.body.items.find((item) => item.messageId === solutionReply.messageId)
-    expect(refreshed?.animationCard).toBeUndefined()
-  })
-
-  it('非模板题自动道没有图形时降级：替身算式不对应题面，乙档拦卡但保留解法', async () => {
-    const { token, childId, sessionId } = await setup('动画自动道')
-
-    await askThenStillStuck({ token, childId, sessionId }, AUTO_TEXT)
-    const reply = await waitForReply(token, childId, sessionId)
-    expect(reply.items.filter((item) => item.role === 'ASSISTANT').at(-1).fullSolution).toBeTruthy()
-    // 糖果题不含梯形替身的数字，不能让占位卡冒充题目答案。
-    const solution = await waitForAnimationOutcome(token, childId, sessionId, 60_000)
-    expect(solution.animationCard).toBeUndefined()
-    expect(solution.animationState).toBe('UNAVAILABLE')
-  })
-
-  it('旧版 READY 空画布不会继续显示为动画卡', async () => {
-    const { token, childId, sessionId } = await setup('旧版空画布')
-    await askThenStillStuck({ token, childId, sessionId }, CHICKEN_TEXT)
-    const reply = await waitForReply(token, childId, sessionId)
-    const solution = reply.items.filter((item) => item.role === 'ASSISTANT').at(-1)
-    await waitForCard(token, childId, sessionId)
-    const timestamp = Date.now()
-    const emptyArtifact = await tutorDb.animationArtifact.create({
-      data: {
-        artifactId: `blank-${timestamp}`,
-        fingerprint: `blank-fingerprint-${timestamp}`,
-        model: 'auto',
-        sceneScript: { meta: { title: '旧空卡' }, figures: [], stages: [] },
-        ossKey: 'animation/old-blank.html',
-        status: 'READY',
-      },
-    })
-    await tutorDb.chatMessage.update({ where: { messageId: solution.messageId }, data: { animationRef: emptyArtifact.artifactId } })
-    const page = await listMessages(token, childId, sessionId)
-    expect(page.body.items.find((item) => item.messageId === solution.messageId)?.animationCard).toBeUndefined()
-  })
-
-  it('AC-S23 多轮追问缺少数值：梯放弃后乙档不出卡，解法仍可见', async () => {
-    const { token, childId, sessionId } = await setup('动画多轮追问')
-    for (const text of ['给我讲讲初一的裂解项法', '不是，是分数的那个裂解', '用视频来讲解把']) {
-      const sent = await sendMessage(token, childId, sessionId, { text })
-      expect(sent.status).toBe(201)
-      await waitForReply(token, childId, sessionId)
-    }
-    const stuck = await sendMessage(token, childId, sessionId, { stillStuck: true })
-    expect(stuck.status).toBe(201)
-    const reply = await waitForReply(token, childId, sessionId)
-    const solutionReply = reply.items.filter((item) => item.role === 'ASSISTANT').at(-1)
-    expect(solutionReply.fullSolution).toBeTruthy()
-
-    // 原话没有数值，固定梯形替身无法通过题面数字检查。
-    const outcome = await waitForAnimationOutcome(token, childId, sessionId)
-    expect(outcome.animationCard).toBeUndefined()
-    expect(outcome.animationState).toBe('UNAVAILABLE')
-  })
-
+describe('S34 动画只走自由页（门禁档 allowlist + 替身，走真实 gateway 链路）', () => {
   it('普通提问不触发动画：回应完整但永远无卡', async () => {
     const { token, childId, sessionId } = await setup('动画不触发')
 
@@ -398,209 +80,11 @@ describe('S18 动画卡后补（拍板 #13 方案 B）', () => {
     })
     expect(messageRows.every((row) => row.animationRef === null)).toBe(true)
   })
-})
 
-describe('S18 通用道（兜底梯最后一梯；门禁栈里开着开关、走替身）', () => {
-  const PAPER_TEXT = '用动画讲讲这张纸：横10厘米竖2厘米，剪一刀后能拼成横5竖4的长方形吗？'
-  const CIRCLE_TEXT = '给我用动画讲解下，圆面积的推理过程'
-  const fetchHtml = async (url) => {
-    const response = await fetch(url)
-    return { status: response.status, html: await response.text() }
-  }
-
-  it('矩形剪拼的原话：模板都不命中也能出卡，卡片页挂的是剪拼插件', async () => {
-    const session = await setup('通用道剪拼')
-    const sent = await sendMessage(session.token, session.childId, session.sessionId, { text: PAPER_TEXT })
-    expect(sent.status).toBe(201)
-    const { card } = await waitForCard(session.token, session.childId, session.sessionId)
-    expect(card?.model).toBe('general-pieces')
-    expect(card?.title).toBe('剪拼 · 动画讲解')
-    const { status, html } = await fetchHtml(card.url)
-    expect(status).toBe(200)
-    expect(html).toContain('/* plugin: general-pieces */')
-    expect(html).toContain('剪 1 刀，得到 2 块')
-  })
-
-  it('圆面积的原话：出分块重排卡，结论幕讲的是 πr²', async () => {
-    const session = await setup('通用道分块')
-    const sent = await sendMessage(session.token, session.childId, session.sessionId, { text: CIRCLE_TEXT })
-    expect(sent.status).toBe(201)
-    const { card } = await waitForCard(session.token, session.childId, session.sessionId)
-    expect(card?.model).toBe('general-wedges')
-    expect(card?.title).toBe('圆面积 · 动画讲解')
-    const { status, html } = await fetchHtml(card.url)
-    expect(status).toBe(200)
-    expect(html).toContain('/* plugin: general-wedges */')
-    expect(html).toContain('πr²')
-  })
-
-  it('同一段文字第二个孩子再问：直接复用产物，不重生成', async () => {
-    // 指纹按题面文字算：这段文字别的用例不用，门禁库里留下的其他产物不会混进来。
-    const cacheText = '用动画讲讲这张纸：横12厘米竖2厘米，剪一刀后能拼成横6竖4的长方形吗？'
-    const first = await setup('通用道缓存甲')
-    await sendMessage(first.token, first.childId, first.sessionId, { text: cacheText })
-    await waitForCard(first.token, first.childId, first.sessionId)
-    const second = await setup('通用道缓存乙')
-    await sendMessage(second.token, second.childId, second.sessionId, { text: cacheText })
-    const { card } = await waitForCard(second.token, second.childId, second.sessionId)
-    expect(card?.model).toBe('general-pieces')
-    const rows = await tutorDb.$queryRawUnsafe(
-      `SELECT fingerprint, count(*)::int AS n FROM tutor."AnimationArtifact"
-       WHERE model = 'general-pieces' AND "sceneScript"->'meta'->>'problemText' LIKE '%横12厘米竖2厘米%'
-       GROUP BY fingerprint`,
-    )
-    expect(rows).toHaveLength(1)
-    expect(rows[0].n).toBe(1)
-  })
-
-  it('点了「还是不会」（本轮没有正文）：沿用上一轮的题出卡', async () => {
-    const session = await setup('通用道还是不会')
-    await sendMessage(session.token, session.childId, session.sessionId, { text: '横10厘米竖2厘米的纸，剪一刀后能拼成横5竖4的长方形吗？' })
-    await waitForReply(session.token, session.childId, session.sessionId)
-    await sendMessage(session.token, session.childId, session.sessionId, { stillStuck: true })
-    const { card } = await waitForCard(session.token, session.childId, session.sessionId)
-    expect(card?.model).toBe('general-pieces')
-  })
-
-  it('AC-S23 概念题无数值算式：通用道放弃后乙档不出卡', async () => {
-    const session = await setup('通用道做不成')
-    const sent = await sendMessage(session.token, session.childId, session.sessionId, { text: '用动画讲讲什么是互质数' })
-    expect(sent.status).toBe(201)
-    const reply = await waitForAnimationOutcome(session.token, session.childId, session.sessionId, 60_000)
-    // 概念题没有可复算数值，梯形替身也不能通过数字来源检查。
-    expect(reply?.animationCard).toBeUndefined()
-    expect(reply?.animationState).toBe('UNAVAILABLE')
-  })
-
-  it('AC-S23 自由页道也做不成（替身旋钮）：如实不可用，归类 NOT_SUPPORTED', async () => {
-    const session = await setup('自由页做不成')
-    // 题面含门禁旋钮关键词（韦恩图）：梯放弃后自由页道按旋钮演一道做不成的题
-    const sent = await sendMessage(session.token, session.childId, session.sessionId, {
-      text: '用动画讲讲韦恩图',
-    })
-    expect(sent.status).toBe(201)
-    const reply = await waitForAnimationOutcome(session.token, session.childId, session.sessionId)
-    expect(reply?.animationCard).toBeUndefined()
-    expect(reply?.animationState).toBe('UNAVAILABLE')
-    expect(reply?.animationFailReason).toBe('NOT_SUPPORTED')
-  })
-})
-
-describe('S18 制作进度与没做成的原因（拍板 #17）', () => {
-  /** 替身读得出、算核拼得成的一张新纸：题面文字是这段文字独一份的，不会撞上别的用例留下的产物。 */
-  const FRESH_PAPER_TEXT = '用动画讲讲这张纸：横18厘米竖2厘米，只剪一刀，能拼成横9竖4的长方形吗？'
-
-  /** 普通提问只引导、不触发动画：拿到一条可以随意改动画状态的回应消息。 */
-  const setupWithPlainReply = async (nickname) => {
-    const session = await setup(nickname)
-    await sendMessage(session.token, session.childId, session.sessionId, { text: '什么是通分？' })
-    const reply = await waitForReply(session.token, session.childId, session.sessionId)
-    const assistant = reply.items.filter((item) => item.role === 'ASSISTANT').at(-1)
-    return { ...session, replyId: assistant.messageId }
-  }
-
-  /** 受控造数：直接把一条回应置成指定的动画状态，再看视图怎么把它交给孩子端。 */
-  const setAnimation = async (session, data) => {
-    await tutorDb.chatMessage.update({ where: { messageId: session.replyId }, data })
-    return (await listMessages(session.token, session.childId, session.sessionId)).body.items.find((item) => item.messageId === session.replyId)
-  }
-
-  /** 轮询到回应开始制作且带上进度；超时返回最后一条回应供断言。 */
-  const waitForProgress = async (session, timeoutMs = 15_000) => {
-    const startedAt = Date.now()
-    for (;;) {
-      const reply = (await listMessages(session.token, session.childId, session.sessionId)).body.items.filter((item) => item.role === 'ASSISTANT').at(-1)
-      if (reply?.animationState === 'GENERATING' && reply.animationProgress) return reply
-      if (Date.now() - startedAt > timeoutMs) return reply
-      await new Promise((resolve) => setTimeout(resolve, 200))
-    }
-  }
-
-  /**
-   * 把产物表锁在共享模式（不挡读，只挡写）：动画报完「看题」、要去认领产物时就会停在这里，
-   * 中间态被固定住，才看得到 worker 真的把进度写了库、之后又怎么收尾。调用方用完必须放锁。
-   */
-  const holdArtifactWrites = async () => {
-    let locked
-    const acquired = new Promise((resolve) => { locked = resolve })
-    let unlocked
-    const released = new Promise((resolve) => { unlocked = resolve })
-    const held = tutorDb.$transaction(
-      async (tx) => {
-        await tx.$executeRawUnsafe('LOCK TABLE tutor."AnimationArtifact" IN SHARE MODE')
-        locked()
-        await released
-      },
-      { maxWait: 10_000, timeout: 40_000 },
-    )
-    await acquired
-    return async () => {
-      unlocked()
-      await held
-    }
-  }
-
-  it('真实流程：制作中报的进度落了库，动画收尾后清干净', async () => {
-    const session = await setup('动画进度落库')
-    const release = await holdArtifactWrites()
-    try {
-      await sendMessage(session.token, session.childId, session.sessionId, { text: FRESH_PAPER_TEXT })
-      const inFlight = await waitForProgress(session)
-      expect(inFlight?.animationState).toBe('GENERATING')
-      expect(inFlight?.animationProgress).toEqual({ phase: 'READING' })
-      expect(inFlight?.animationCard).toBeUndefined()
-    } finally {
-      await release()
-    }
-    const settled = await waitForAnimationOutcome(session.token, session.childId, session.sessionId)
-    expect(['READY', 'UNAVAILABLE']).toContain(settled?.animationState)
-    expect(settled?.animationProgress).toBeUndefined()
-  })
-
-  it('出卡的消息上没有残留的进度和原因分类', async () => {
-    const session = await setup('动画进度收尾')
-    await sendMessage(session.token, session.childId, session.sessionId, { text: FRESH_PAPER_TEXT })
-    const { page, card } = await waitForCard(session.token, session.childId, session.sessionId)
-    expect(card?.model).toBe('general-pieces')
-    const reply = page.items.find((item) => item.animationCard)
-    expect(reply).toMatchObject({ animationState: 'READY' })
-    expect(reply.animationProgress).toBeUndefined()
-    expect(reply.animationFailReason).toBeUndefined()
-  })
-
-  it('受控造数：制作中的消息带进度，重进会话重新拉还是同一步', async () => {
-    const session = await setupWithPlainReply('动画进度在途')
-    const first = await setAnimation(session, { animationState: 'GENERATING', animationProgress: { phase: 'ACTING', step: 2 } })
-    expect(first).toMatchObject({ animationState: 'GENERATING', animationProgress: { phase: 'ACTING', step: 2 } })
-    expect(first.animationCard).toBeUndefined()
-    const reopened = (await listMessages(session.token, session.childId, session.sessionId)).body.items.find((item) => item.messageId === session.replyId)
-    expect(reopened.animationProgress).toEqual({ phase: 'ACTING', step: 2 })
-  })
-
-  it('受控造数：超过 10 分钟标成状态未知后不再报进度', async () => {
-    const session = await setupWithPlainReply('动画进度超时')
-    const view = await setAnimation(session, {
-      createdAt: new Date(Date.now() - 11 * 60_000),
-      animationState: 'GENERATING',
-      animationProgress: { phase: 'ACTING', step: 3 },
-    })
-    expect(view.animationState).toBe('UNKNOWN')
-    expect(view.animationProgress).toBeUndefined()
-  })
-
-  it('受控造数：没做成带原因分类；历史消息没有分类时只给状态', async () => {
-    const session = await setupWithPlainReply('动画失败原因')
-    const failed = await setAnimation(session, { animationState: 'UNAVAILABLE', animationFailReason: 'ATTEMPTS_EXHAUSTED', animationProgress: null })
-    expect(failed).toMatchObject({ animationState: 'UNAVAILABLE', animationFailReason: 'ATTEMPTS_EXHAUSTED' })
-    expect(failed.animationProgress).toBeUndefined()
-    const legacy = await setAnimation(session, { animationFailReason: null })
-    expect(legacy.animationState).toBe('UNAVAILABLE')
-    expect(legacy.animationFailReason).toBeUndefined()
-  })
 })
 
 describe('S23 自由页道接管与出卡（门禁档 allowlist + 替身，走真实 gateway 链路）', () => {
-  // 兜底梯（模板/planner/自动道/通用道替身）都不做的逆推题：梯放弃后由自由页道接管。
+  // 逆推题：S34 起动画只走自由页道，这一道由替身道按脚本作答。
   // 专属题面：别的用例不用它，同题复用断言不会被门禁库里的历史产物干扰。
   const STAMP_TEXT = '小明有一些邮票，给了同学 5 张之后还剩 12 张，原来有多少张？请用动画讲讲思路'
 
@@ -609,7 +93,7 @@ describe('S23 自由页道接管与出卡（门禁档 allowlist + 替身，走�
     return { status: response.status, html: await response.text() }
   }
 
-  it('AC-S23 梯放弃后接管：解法先到，自由页卡后补，标题幕数来自 pageMeta，卡是可信外壳', async () => {
+  it('AC-S23 解法先到，自由页卡后补，标题幕数来自 pageMeta，卡是可信外壳', async () => {
     const session = await setup('自由页出卡')
 
     await askThenStillStuck(session, STAMP_TEXT)
@@ -637,6 +121,27 @@ describe('S23 自由页道接管与出卡（门禁档 allowlist + 替身，走�
     expect(html).toContain('sandbox="allow-scripts"')
     expect(html).toContain('learna-page:ready')
     expect(html).toContain('learna-page:caption')
+  })
+
+  it('旧版 READY 空画布不会继续显示为动画卡', async () => {
+    const { token, childId, sessionId } = await setup('旧版空画布')
+    await askThenStillStuck({ token, childId, sessionId }, STAMP_TEXT)
+    const { reply: solution } = await waitForLatestCard(token, childId, sessionId, 60_000)
+    expect(solution.animationCard).toBeTruthy()
+    const timestamp = Date.now()
+    const emptyArtifact = await tutorDb.animationArtifact.create({
+      data: {
+        artifactId: `blank-${timestamp}`,
+        fingerprint: `blank-fingerprint-${timestamp}`,
+        model: 'auto',
+        sceneScript: { meta: { title: '旧空卡' }, figures: [], stages: [] },
+        ossKey: 'animation/old-blank.html',
+        status: 'READY',
+      },
+    })
+    await tutorDb.chatMessage.update({ where: { messageId: solution.messageId }, data: { animationRef: emptyArtifact.artifactId } })
+    const page = await listMessages(token, childId, sessionId)
+    expect(page.body.items.find((item) => item.messageId === solution.messageId)?.animationCard).toBeUndefined()
   })
 
   it('AC-S23 客户端安全准入：旧设备不获自由页卡，新设备可读取同一条历史消息', async () => {
@@ -716,5 +221,264 @@ describe('S23 自由页道接管与出卡（门禁档 allowlist + 替身，走�
     // 检查报告随产物落库（验收 3 的产物表侧）
     expect(sameFingerprint[0].checkReport).toBeTruthy()
     expect(sameFingerprint[0].pageSource).toBeTruthy()
+  })
+})
+
+describe('S34 制作步骤与没做成的原因（拍板 #2/#3，走真实 gateway 链路）', () => {
+  /** 邮票题加上替身记号：题面独一份，不会撞上别的用例留下的产物；记号决定替身演哪条失败路径。 */
+  const markedText = (mark) => `小明有一些邮票，给了同学 5 张之后还剩 12 张，原来有多少张？请用动画讲讲思路${mark}`
+
+  /** 普通提问只引导、不触发动画：拿到一条可以随意改动画状态的回应消息。 */
+  const setupWithPlainReply = async (nickname) => {
+    const session = await setup(nickname)
+    await sendMessage(session.token, session.childId, session.sessionId, { text: '什么是通分？' })
+    const reply = await waitForReply(session.token, session.childId, session.sessionId)
+    const assistant = reply.items.filter((item) => item.role === 'ASSISTANT').at(-1)
+    return { ...session, replyId: assistant.messageId }
+  }
+
+  /** 受控造数：直接把一条回应置成指定的动画状态，再看视图怎么把它交给孩子端。 */
+  const setAnimation = async (session, data) => {
+    await tutorDb.chatMessage.update({ where: { messageId: session.replyId }, data })
+    return (await listMessages(session.token, session.childId, session.sessionId)).body.items.find((item) => item.messageId === session.replyId)
+  }
+
+  it('S34 验收 2 > 题目算不出：不出动画，步骤表停在解题，带上模型给的原因，文字解法仍在', async () => {
+    const session = await setup('动画算不出')
+    await askThenStillStuck(session, markedText(FAKE_UNSOLVABLE_MARK))
+
+    const failed = await waitForAnimationOutcome(session.token, session.childId, session.sessionId)
+    expect(failed?.animationCard).toBeUndefined()
+    expect(failed?.animationState).toBe('UNAVAILABLE')
+    expect(failed?.animationFailReason).toBe('UNSOLVABLE')
+    // 给孩子看的那句话由道单独传：真实链路上要能一路落到消息上。
+    expect(failed?.animationFailDetail).toBe('这道题缺条件，算不出结果')
+    expect(failed?.animationProgress).toEqual({ steps: [{ key: 'SOLVE', status: 'FAILED' }] })
+    expect(failed?.fullSolution).toBeTruthy()
+  })
+
+  it('S34 验收 3 > 两次解题都核对不过：显示「没能算对」，不带孩子端原因详情，文字解法仍在', async () => {
+    const session = await setup('动画没能算对')
+    await askThenStillStuck(session, markedText(FAKE_SOLVE_MISMATCH_MARK))
+
+    const failed = await waitForAnimationOutcome(session.token, session.childId, session.sessionId)
+    expect(failed?.animationCard).toBeUndefined()
+    expect(failed?.animationState).toBe('UNAVAILABLE')
+    expect(failed?.animationFailReason).toBe('SOLVE_MISMATCH')
+    expect(failed?.animationFailDetail).toBeUndefined()
+    expect(failed?.animationProgress).toEqual({ steps: [{ key: 'SOLVE', status: 'FAILED' }] })
+    expect(failed?.fullSolution).toBeTruthy()
+  })
+
+  it('S34 页面结论两次都对不上：四步留到最后一步打 ×，只给分类文案', async () => {
+    const session = await setup('动画结论对不上')
+    await askThenStillStuck(session, markedText(FAKE_PAGE_MISMATCH_MARK))
+
+    const failed = await waitForAnimationOutcome(session.token, session.childId, session.sessionId)
+    expect(failed?.animationCard).toBeUndefined()
+    expect(failed?.animationState).toBe('UNAVAILABLE')
+    expect(failed?.animationFailReason).toBe('ATTEMPTS_EXHAUSTED')
+    expect(failed?.animationFailDetail).toBeUndefined()
+    // 步骤表只有步骤码、状态和个数：解出几个结果、跑通几幕，没有答案数值。
+    expect(failed?.animationProgress).toEqual({
+      steps: [
+        { key: 'SOLVE', status: 'DONE', count: 1 },
+        { key: 'WRITE', status: 'DONE' },
+        { key: 'RENDER', status: 'DONE', count: 3 },
+        { key: 'CHECK', status: 'FAILED' },
+      ],
+    })
+  })
+
+  it('S34 明说要看动画（拍板 #15）但替身按旋钮放弃：首轮就给解法，动画如实不可用，不带步骤表', async () => {
+    const session = await setup('动画直接放弃')
+    // 题面含门禁旋钮关键词（韦恩图）：替身道不花调用、不落产物行，还没报任何步骤就放弃
+    const sent = await sendMessage(session.token, session.childId, session.sessionId, { text: '用动画讲讲韦恩图' })
+    expect(sent.status).toBe(201)
+
+    const failed = await waitForAnimationOutcome(session.token, session.childId, session.sessionId)
+    expect(failed?.animationCard).toBeUndefined()
+    expect(failed?.animationState).toBe('UNAVAILABLE')
+    expect(failed?.animationFailReason).toBe('NOT_SUPPORTED')
+    expect(failed?.animationProgress).toBeUndefined()
+    expect(failed?.animationFailDetail).toBeUndefined()
+    expect(failed?.fullSolution).toBeTruthy()
+  })
+
+  it('S34 指回上一题（「用动画帮我讲解以上问题」）：按上一轮题面做动画，不把请求句当题面', async () => {
+    const session = await setup('动画指回上一题')
+    // 第一轮只发题面（带「算不出」记号，不带动画请求词）：拿到一条完整解法，不触发动画。
+    const problem = `小明有一些邮票，给了同学 5 张之后还剩 12 张，原来有多少张？${FAKE_UNSOLVABLE_MARK}`
+    const sent = await sendMessage(session.token, session.childId, session.sessionId, { text: problem })
+    expect(sent.status).toBe(201)
+    const firstReply = await waitForReply(session.token, session.childId, session.sessionId)
+    expect(firstReply.items.filter((item) => item.role === 'ASSISTANT').at(-1)?.animationState).toBeUndefined()
+
+    // 第二轮是产线上真实出现的指回说法：入口把它当独立动画句，题面取上一轮那条。
+    const reference = await sendMessage(session.token, session.childId, session.sessionId, { text: '用动画帮我讲解以上问题' })
+    expect(reference.status).toBe(201)
+
+    const failed = await waitForAnimationOutcome(session.token, session.childId, session.sessionId)
+    // 用上一轮的题面（带「算不出」记号）才可能得到这个结果；把请求句当题面会走成另一条路（替身按梯形出卡）。
+    expect(failed?.animationState).toBe('UNAVAILABLE')
+    expect(failed?.animationFailReason).toBe('UNSOLVABLE')
+    expect(failed?.animationFailDetail).toBe('这道题缺条件，算不出结果')
+  })
+
+  it('S34 会话里留着旧版请求句正文时，仍按更早那道题做动画', async () => {
+    const session = await setup('动画跳过旧请求句')
+    const problem = `小明有一些邮票，给了同学 5 张之后还剩 12 张，原来有多少张？${FAKE_UNSOLVABLE_MARK}`
+    await sendMessage(session.token, session.childId, session.sessionId, { text: problem })
+    const firstReply = await waitForReply(session.token, session.childId, session.sessionId)
+    const problemRow = firstReply.items.find((item) => item.role === 'CHILD' && item.text === problem)
+    expect(problemRow).toBeTruthy()
+    // 旧版本会把请求句存成正文：紧跟在题面之后造一行，模拟产线上已经留下的历史。
+    await tutorDb.chatMessage.create({
+      data: {
+        messageId: `${problemRow.messageId}Z`,
+        sessionId: session.sessionId,
+        childId: session.childId,
+        role: 'CHILD',
+        text: '用动画帮我讲解以上问题',
+      },
+    })
+
+    await sendMessage(session.token, session.childId, session.sessionId, { text: '帮我用动画讲解以上问题' })
+    const failed = await waitForAnimationOutcome(session.token, session.childId, session.sessionId)
+    // 跳过那条旧请求句、回到真题面，才会按记号判「算不出」。
+    expect(failed?.animationState).toBe('UNAVAILABLE')
+    expect(failed?.animationFailReason).toBe('UNSOLVABLE')
+    expect(failed?.animationFailDetail).toBe('这道题缺条件，算不出结果')
+  })
+
+  it('S34 验收 4 > 受控造数：制作中的消息带步骤表，重进会话还是同样的步骤', async () => {
+    const session = await setupWithPlainReply('动画步骤在途')
+    const steps = [
+      { key: 'SOLVE', status: 'DONE', count: 2 },
+      { key: 'WRITE', status: 'DONE' },
+      { key: 'RENDER', status: 'RUNNING' },
+    ]
+    const first = await setAnimation(session, { animationState: 'GENERATING', animationProgress: { steps } })
+    expect(first).toMatchObject({ animationState: 'GENERATING', animationProgress: { steps } })
+    expect(first.animationCard).toBeUndefined()
+    const reopened = (await listMessages(session.token, session.childId, session.sessionId)).body.items.find((item) => item.messageId === session.replyId)
+    expect(reopened.animationProgress).toEqual({ steps })
+  })
+
+  it('受控造数：超过 10 分钟标成状态未知后不再报步骤', async () => {
+    const session = await setupWithPlainReply('动画步骤超时')
+    const view = await setAnimation(session, {
+      createdAt: new Date(Date.now() - 11 * 60_000),
+      animationState: 'GENERATING',
+      animationProgress: { steps: [{ key: 'RENDER', status: 'RUNNING' }] },
+    })
+    expect(view.animationState).toBe('UNKNOWN')
+    expect(view.animationProgress).toBeUndefined()
+  })
+
+  it('受控造数：没做成带分类并保留步骤；S34 之前的 { phase } 行按没有进度回退', async () => {
+    const session = await setupWithPlainReply('动画失败原因')
+    const failed = await setAnimation(session, {
+      animationState: 'UNAVAILABLE',
+      animationFailReason: 'ATTEMPTS_EXHAUSTED',
+      animationProgress: { steps: [{ key: 'WRITE', status: 'FAILED' }] },
+    })
+    expect(failed).toMatchObject({
+      animationState: 'UNAVAILABLE',
+      animationFailReason: 'ATTEMPTS_EXHAUSTED',
+      animationProgress: { steps: [{ key: 'WRITE', status: 'FAILED' }] },
+    })
+    const legacy = await setAnimation(session, { animationFailReason: null, animationProgress: { phase: 'ACTING', step: 2 } })
+    expect(legacy.animationState).toBe('UNAVAILABLE')
+    expect(legacy.animationFailReason).toBeUndefined()
+    expect(legacy.animationProgress).toBeUndefined()
+  })
+})
+
+describe('S35 题面由模型给出（走真实 gateway 链路）', () => {
+  const CHICKEN = '有鸡兔同笼上有35头下有94足问鸡兔各几盒？'
+
+  /** 孩子这一轮落库的题面：后续几轮与动画读的就是这一份。 */
+  const childTurnOf = async (session, messageId) => {
+    return tutorDb.chatMessage.findUnique({ where: { messageId } })
+  }
+
+  /** 这一轮回应上的决策记录（S32 只落在回应消息上）：题面来历从这里看。 */
+  const replyTraceOf = async (session, childMessageId) => {
+    const reply = await tutorDb.chatMessage.findFirst({
+      where: { sessionId: session.sessionId, role: 'ASSISTANT', messageId: { gt: childMessageId } },
+      orderBy: { messageId: 'asc' },
+      select: { turnTrace: true },
+    })
+    return reply?.turnTrace
+  }
+
+  it('S35 验收 1 > 先发题面再说「再次用动画给我讲解下」：按那道题做动画，题面来自历史摘录', async () => {
+    const session = await setup('题面来自历史')
+    // 第一轮只发题面（带替身记号，不带动画请求词）：先拿一条完整解法，不触发动画。
+    const problem = `小明有一些邮票，给了同学 5 张之后还剩 12 张，原来有多少张？${FAKE_UNSOLVABLE_MARK}`
+    await sendMessage(session.token, session.childId, session.sessionId, { text: problem })
+    await waitForReply(session.token, session.childId, session.sessionId)
+
+    // 第二轮是产线上真实出现的说法：只有指代，没有题面。
+    const sent = await sendMessage(session.token, session.childId, session.sessionId, { text: '再次用动画给我讲解下' })
+    expect(sent.status).toBe(201)
+
+    const failed = await waitForAnimationOutcome(session.token, session.childId, session.sessionId)
+    // 用第一轮的题面（带「算不出」记号）才会得到这个结果；把「再次」当题面会落到别的分支。
+    expect(failed?.animationState).toBe('UNAVAILABLE')
+    expect(failed?.animationFailReason).toBe('UNSOLVABLE')
+    expect(failed?.animationFailDetail).toBe('这道题缺条件，算不出结果')
+
+    // 题面落在孩子消息上，来历是历史摘录：下一轮不用再猜。
+    // 入口把这句话按独立动画句转成固定载荷（正文置空），所以按消息 ID 取，不按正文找。
+    const turn = await childTurnOf(session, sent.body.messageId)
+    expect(turn?.text).toBe('')
+    expect(turn?.stillStuck).toBe(true)
+    expect(turn?.problemText).toBe(problem)
+    expect((await replyTraceOf(session, sent.body.messageId))?.problemSource).toBe('HISTORY_QUOTE')
+  })
+
+  it('S35 验收 3/4 > 模型编造的题面被丢弃：不落库，留痕 REJECTED，动画退回正则兜底', async () => {
+    const session = await setup('题面被丢弃')
+    const sent = await sendMessage(session.token, session.childId, session.sessionId, {
+      text: `看个动画吧${FAKE_FABRICATED_PROBLEM_MARK}`,
+    })
+    const reply = await waitForReply(session.token, session.childId, session.sessionId)
+    expect(reply.items.filter((item) => item.role === 'ASSISTANT').at(-1)?.fullSolution).toBeTruthy()
+
+    const turn = await childTurnOf(session, sent.body.messageId)
+    expect(turn?.problemText).toBeNull()
+    expect((await replyTraceOf(session, sent.body.messageId))?.problemSource).toBe('REJECTED')
+  })
+
+  it.each([
+    ['正常摘录', 'HISTORY_QUOTE'],
+    ['追问漏填', 'NONE'],
+  ])('S35 验收 5/6 > 文字题后拍图，再点「还是不会」按转写出卡（%s）', async (_, source) => {
+    const session = await setup('拍图题面')
+    const marker = source === 'NONE' ? FAKE_MISSING_PROBLEM_MARK : ''
+    await sendMessage(session.token, session.childId, session.sessionId, { text: AUTO_TEXT + marker })
+    await waitForReply(session.token, session.childId, session.sessionId)
+    const uploaded = await uploadImage(session.token, session.childId)
+    expect(uploaded.status).toBe(201)
+    // 只发图、不打字：题面只能来自转写。
+    const sent = await sendMessage(session.token, session.childId, session.sessionId, { imageId: uploaded.body.imageId })
+    await waitForReply(session.token, session.childId, session.sessionId)
+
+    const imageTurn = await childTurnOf(session, sent.body.messageId)
+    expect(imageTurn?.problemText).toBe(FAKE_IMAGE_TRANSCRIPT)
+    expect((await replyTraceOf(session, sent.body.messageId))?.problemSource).toBe('IMAGE_TRANSCRIPT')
+
+    // 下一轮「还是不会」：历史里那一轮带着转写，动画照它出卡。
+    const stuck = await sendMessage(session.token, session.childId, session.sessionId, { stillStuck: true })
+    expect(stuck.status).toBe(201)
+    const { card } = await waitForLatestCard(session.token, session.childId, session.sessionId)
+    expect((await replyTraceOf(session, stuck.body.messageId))?.problemSource).toBe(source)
+    // 替身对多种题目会返回相同页面，必须对照产物指纹才能排除误用上一道文字题。
+    const artifact = await tutorDb.animationArtifact.findUniqueOrThrow({
+      where: { fingerprint: freePageFingerprint('fake', FAKE_IMAGE_TRANSCRIPT) },
+    })
+    expect(card.url).toContain(artifact.ossKey)
   })
 })

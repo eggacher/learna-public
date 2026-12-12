@@ -40,7 +40,7 @@ import type {
 import { createDictationTask } from "../lib/dictation-api";
 import { fetchDictationWordlist } from "../lib/materials-api";
 import { describeApiError } from "../lib/api";
-import { describeAnimationFailure, describeAnimationProgress } from "../lib/animation-progress";
+import { animationStepLines, describeAnimationFailure, describeAnimationProgress } from "../lib/animation-progress";
 import { useRouter, useFocusEffect } from "expo-router";
 import { Field } from "./ui/Field";
 import { Icon } from "./ui/Icon";
@@ -1160,6 +1160,8 @@ function MessageBubble({
 }) {
   const isChild = message.role === "CHILD";
   const childHasFormula = isChild && !message.stillStuck && /\$|\\[([]/.test(message.text);
+  // 动画步骤表（S34）：没有步骤表就是空数组，下面的步骤行与兜底文案都按它判断。
+  const animationSteps = animationStepLines(message.animationProgress);
   // 孩子点了「还是不会」就是要解法：直接展开，别让他为了看答案再点一次
   const [showSolution, setShowSolution] = useState(Boolean(message.fullSolution));
   const hadSolution = useRef(Boolean(message.fullSolution));
@@ -1405,12 +1407,25 @@ function MessageBubble({
 
       {/* S18 动画卡（拍板 #13）：同一条回应消息上后补，有就挂，没有向后兼容 */}
       {message.animationCard ? <AnimationCard card={message.animationCard} renew={renewAnimation} /> : null}
-      {/* 制作中报做到哪一步、没做成说个原因（拍板 #17）：进度随 2.5 秒轮询原地更新这条消息 */}
-      {!message.animationCard && message.animationState === 'GENERATING' ? (
+      {/* 制作中报做到哪一步、没做成说个原因（拍板 #17、S34）：进度随 2.5 秒轮询原地更新这条消息。
+          步骤表按「解题 → 写页面 → 跑页面 → 核对结论」逐行列出，每行带状态；没做成时步骤表也留着，
+          孩子要看得见是哪一步没通过。没有步骤表（老消息，或还没走出第一步）就不列步骤。 */}
+      {!message.animationCard && animationSteps.length > 0 ? (
+        <View style={{ gap: 2 }}>
+          {animationSteps.map((line) => (
+            <Label key={line.key} size={12} muted>
+              {line.status === 'DONE' ? '✓' : line.status === 'FAILED' ? '×' : '·'} {line.text}
+            </Label>
+          ))}
+        </View>
+      ) : null}
+      {/* 刚触发、还没走出第一步：先给一句总括，别让消息干等。 */}
+      {!message.animationCard && message.animationState === 'GENERATING' && animationSteps.length === 0 ? (
         <Label size={12} muted>{describeAnimationProgress(message.animationProgress)}</Label>
       ) : null}
+      {/* 没做成的那句话只在这里出一次——上面只负责步骤行；闸门关闭、道没装配这些没有步骤表的失败也走这里。 */}
       {!message.animationCard && message.animationState === 'UNAVAILABLE' ? (
-        <Label size={12} muted>{describeAnimationFailure(message.animationFailReason)}</Label>
+        <Label size={12} muted>{describeAnimationFailure(message.animationFailReason, message.animationFailDetail)}</Label>
       ) : null}
       {!message.animationCard && message.animationState === 'UNKNOWN' ? (
         <Label size={12} muted>暂时无法确认动画状态，稍后重新进入对话可查看。</Label>
